@@ -1,0 +1,172 @@
+<% html_title 'Global Dashboard' %>
+
+<%
+  issues_link = lambda do |extra = {}|
+    project_issues_path(@project, { set_filter: 1 }.merge(extra))
+  end
+  overdue_params = {
+    f:  ['status_id', 'due_date', ''],
+    op: { 'status_id' => 'o', 'due_date' => '<t-' },
+    v:  { 'due_date' => ['1'] }
+  }
+%>
+
+<style>
+.scd-wrap        { font-size:13px; color:#1f2937; }
+.scd-sub         { color:#6b7280; margin:-6px 0 16px; }
+.scd-tiles       { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; margin-bottom:20px; }
+.scd-tile        { display:block; background:#fff; border:1px solid #e5e7eb; border-radius:8px; padding:12px 14px;
+                   text-decoration:none !important; color:inherit !important; }
+a.scd-tile:hover { border-color:#93c5fd; box-shadow:0 1px 4px rgba(37,99,235,.12); }
+.scd-tile-label  { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#6b7280; }
+.scd-tile-value  { font-size:24px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums; }
+.scd-tile.scd-warn .scd-tile-value { color:#b91c1c; }
+.scd-grid        { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:16px; margin-bottom:20px; }
+.scd-card        { background:#fff; border:1px solid #e5e7eb; border-radius:8px; overflow:hidden; }
+.scd-card h3     { margin:0; padding:10px 14px; font-size:13px; background:#f9fafb; border-bottom:1px solid #e5e7eb; }
+.scd-card-body   { padding:10px 14px; }
+.scd-row         { display:grid; grid-template-columns:minmax(90px,40%) 1fr auto; gap:10px; align-items:center; padding:4px 0; }
+.scd-row-label   { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.scd-bar         { height:10px; background:#f1f5f9; border-radius:5px; position:relative; overflow:hidden; }
+.scd-bar span    { position:absolute; left:0; top:0; bottom:0; border-radius:5px; }
+.scd-bar .scd-all  { background:#bfdbfe; }
+.scd-bar .scd-open { background:#2563eb; }
+.scd-row-num     { font-variant-numeric:tabular-nums; color:#374151; white-space:nowrap; text-align:right; min-width:70px; }
+.scd-legend      { font-size:11px; color:#6b7280; margin-bottom:6px; }
+.scd-legend i    { display:inline-block; width:10px; height:10px; border-radius:2px; vertical-align:-1px; margin:0 4px 0 10px; }
+.scd-empty       { color:#9ca3af; padding:6px 0; }
+.scd-card table.list { margin:0; }
+</style>
+
+<div class="scd-wrap">
+  <h2>Global Dashboard</h2>
+  <p class="scd-sub">
+    <%= @project.name %><% if @projects.size > 1 %> &middot; including <%= @projects.size - 1 %> sub-project(s)<% end %>
+  </p>
+
+  <div class="scd-tiles">
+    <a class="scd-tile" href="<%= issues_link.call(status_id: '*') %>">
+      <div class="scd-tile-label">Total tasks</div>
+      <div class="scd-tile-value"><%= @total_count %></div>
+    </a>
+    <a class="scd-tile" href="<%= issues_link.call(status_id: 'o') %>">
+      <div class="scd-tile-label">Open</div>
+      <div class="scd-tile-value"><%= @open_count %></div>
+    </a>
+    <a class="scd-tile" href="<%= issues_link.call(status_id: 'c') %>">
+      <div class="scd-tile-label">Closed</div>
+      <div class="scd-tile-value"><%= @closed_count %></div>
+    </a>
+    <a class="scd-tile <%= 'scd-warn' if @overdue_count > 0 %>" href="<%= issues_link.call(overdue_params) %>">
+      <div class="scd-tile-label">Overdue</div>
+      <div class="scd-tile-value"><%= @overdue_count %></div>
+    </a>
+    <div class="scd-tile">
+      <div class="scd-tile-label">Created (30 days)</div>
+      <div class="scd-tile-value"><%= @created_30 %></div>
+    </div>
+    <div class="scd-tile">
+      <div class="scd-tile-label">Closed (30 days)</div>
+      <div class="scd-tile-value"><%= @closed_30 %></div>
+    </div>
+    <div class="scd-tile">
+      <div class="scd-tile-label">Time logged</div>
+      <div class="scd-tile-value"><%= l_hours(@spent_hours) %></div>
+    </div>
+  </div>
+
+  <%
+    sections = [
+      ['By status',   @by_status],
+      ['By tracker',  @by_tracker],
+      ['By priority', @by_priority]
+    ]
+    sections << ['By project', @by_project] if @by_project.any?
+  %>
+
+  <div class="scd-grid">
+    <% sections.each do |title, rows| %>
+      <% max = rows.map { |r| r[:total] }.max.to_i %>
+      <div class="scd-card">
+        <h3><%= title %></h3>
+        <div class="scd-card-body">
+          <div class="scd-legend"><i style="background:#2563eb"></i>open<i style="background:#bfdbfe"></i>total</div>
+          <% if rows.empty? %>
+            <div class="scd-empty">No tasks.</div>
+          <% else %>
+            <% rows.each do |r| %>
+              <div class="scd-row">
+                <div class="scd-row-label" title="<%= r[:label] %>"><%= r[:label] %></div>
+                <div class="scd-bar">
+                  <span class="scd-all"  style="width:<%= max > 0 ? (r[:total] * 100.0 / max).round(1) : 0 %>%"></span>
+                  <span class="scd-open" style="width:<%= max > 0 ? (r[:open]  * 100.0 / max).round(1) : 0 %>%"></span>
+                </div>
+                <div class="scd-row-num"><%= r[:open] %> / <%= r[:total] %></div>
+              </div>
+            <% end %>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+
+    <% amax = @by_assignee.map { |r| r[:open] }.max.to_i %>
+    <div class="scd-card">
+      <h3>Open tasks by assignee (top <%= GlobalDashboardController::ASSIGNEE_LIMIT %>)</h3>
+      <div class="scd-card-body">
+        <% if @by_assignee.empty? %>
+          <div class="scd-empty">No open tasks.</div>
+        <% else %>
+          <% @by_assignee.each do |r| %>
+            <div class="scd-row">
+              <div class="scd-row-label" title="<%= r[:label] %>"><%= r[:label] %></div>
+              <div class="scd-bar">
+                <span class="scd-open" style="width:<%= amax > 0 ? (r[:open] * 100.0 / amax).round(1) : 0 %>%"></span>
+              </div>
+              <div class="scd-row-num"><%= r[:open] %></div>
+            </div>
+          <% end %>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <div class="scd-card">
+    <h3>Recently updated tasks</h3>
+    <% if @recent_issues.empty? %>
+      <div class="scd-card-body scd-empty">No tasks.</div>
+    <% else %>
+      <div class="autoscroll">
+        <table class="list issues">
+          <thead>
+            <tr>
+              <th>#</th>
+              <% if @projects.size > 1 %><th>Project</th><% end %>
+              <th>Tracker</th>
+              <th>Status</th>
+              <th>Priority</th>
+              <th>Subject</th>
+              <th>Assignee</th>
+              <th>Due date</th>
+              <th>Updated</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @recent_issues.each do |issue| %>
+              <tr class="<%= cycle('odd', 'even') %> <%= issue.css_classes %>">
+                <td class="id"><%= link_to issue.id, issue_path(issue) %></td>
+                <% if @projects.size > 1 %><td class="project"><%= issue.project.name %></td><% end %>
+                <td class="tracker"><%= issue.tracker %></td>
+                <td class="status"><%= issue.status %></td>
+                <td class="priority"><%= issue.priority %></td>
+                <td class="subject"><%= link_to issue.subject, issue_path(issue) %></td>
+                <td class="assigned_to"><%= issue.assigned_to ? issue.assigned_to.name : '' %></td>
+                <td class="due_date"><%= format_date(issue.due_date) %></td>
+                <td class="updated_on"><%= format_time(issue.updated_on) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </div>
+</div>

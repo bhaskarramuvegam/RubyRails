@@ -1,0 +1,128 @@
+<%- @settings ||= {} %>
+<%
+  scd_allowed_ids  = Array(@settings['allowed_user_ids']).map(&:to_s).reject(&:blank?)
+  scd_root         = GlobalDashboard::Access.root_project
+  scd_root_id      = @settings['root_project_id'].to_s
+  scd_users        = User.active.where(type: 'User').sorted.to_a
+%>
+
+<style>
+.scd-box          { border:1px solid #ddd; border-radius:4px; margin-bottom:20px; }
+.scd-box-head     { padding:9px 14px; background:#f5f5f5; border-bottom:1px solid #ddd;
+                    font-weight:bold; font-size:13px; color:#333; }
+.scd-box-body     { padding:14px 16px; }
+.scd-setting      { margin-bottom:14px; }
+.scd-setting:last-child { margin-bottom:0; }
+.scd-setting > label    { font-weight:bold; display:block; margin-bottom:4px; font-size:13px; }
+.scd-setting label.inline { display:inline; font-weight:normal; }
+.scd-hint         { color:#777; font-size:12px; margin-top:3px; }
+.scd-toolbar      { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+.scd-toolbar input[type=text] { width:260px; padding:5px 8px; font-size:13px; }
+.scd-toolbar button { padding:4px 10px; font-size:12px; cursor:pointer; }
+.scd-count        { font-size:12px; color:#555; margin-left:auto; }
+.scd-user-list    { max-height:320px; overflow-y:auto; border:1px solid #ddd; border-radius:3px;
+                    padding:4px 0; max-width:640px; background:#fff; }
+.scd-user-row     { display:flex; align-items:center; gap:8px; padding:4px 10px; font-size:13px; cursor:pointer; }
+.scd-user-row:hover { background:#f3f7fb; }
+.scd-user-row .scd-login { color:#888; font-size:12px; }
+.scd-user-row.scd-hidden { display:none; }
+</style>
+
+<%# ── General ─────────────────────────────────────────────────────────── %>
+<div class="scd-box">
+  <div class="scd-box-head">General</div>
+  <div class="scd-box-body">
+
+    <div class="scd-setting">
+      <label class="inline">
+        <%= hidden_field_tag 'settings[enabled]', '0', id: nil %>
+        <%= check_box_tag 'settings[enabled]', '1', @settings['enabled'].to_s == '1', id: 'scd-enabled' %>
+        Enable Global Dashboard
+      </label>
+      <p class="scd-hint">When disabled, the <strong>Dashboard</strong> tab is hidden for everyone.</p>
+    </div>
+
+    <div class="scd-setting">
+      <label for="scd-root-project">Root project</label>
+      <%= select_tag 'settings[root_project_id]',
+            content_tag(:option, "(auto) #{GlobalDashboard::DEFAULT_ROOT_PROJECT_NAME}", value: '') +
+            project_tree_options_for_select(Project.active.to_a,
+                                            selected: (Project.find_by(id: scd_root_id) if scd_root_id.present?)),
+            id: 'scd-root-project', style: 'min-width:320px;' %>
+      <p class="scd-hint">
+        The Dashboard tab appears on this project and all of its sub-projects.
+        Currently resolved to:
+        <% if scd_root %>
+          <strong><%= scd_root.name %></strong>
+        <% else %>
+          <strong style="color:#c0392b;">not found</strong> &mdash; select the project above.
+        <% end %>
+      </p>
+    </div>
+
+  </div>
+</div>
+
+<%# ── Access ──────────────────────────────────────────────────────────── %>
+<div class="scd-box">
+  <div class="scd-box-head">Who can access the Dashboard</div>
+  <div class="scd-box-body">
+
+    <div class="scd-setting">
+      <label class="inline">
+        <%= hidden_field_tag 'settings[allow_admins]', '0', id: nil %>
+        <%= check_box_tag 'settings[allow_admins]', '1', @settings['allow_admins'].to_s == '1', id: 'scd-allow-admins' %>
+        Always allow Redmine administrators
+      </label>
+    </div>
+
+    <div class="scd-setting">
+      <label>Allowed users</label>
+      <div class="scd-toolbar">
+        <input type="text" id="scd-user-filter" placeholder="Filter by name or login..." oninput="scdFilterUsers()">
+        <button type="button" onclick="scdSetVisible(true)">Select visible</button>
+        <button type="button" onclick="scdSetVisible(false)">Clear visible</button>
+        <span class="scd-count" id="scd-user-count"></span>
+      </div>
+
+      <%# Keeps the key present when no user is ticked, so clearing the list is saved %>
+      <%= hidden_field_tag 'settings[allowed_user_ids][]', '', id: nil %>
+
+      <div class="scd-user-list" id="scd-user-list">
+        <% scd_users.each do |u| %>
+          <label class="scd-user-row" data-search="<%= "#{u.name} #{u.login}".downcase %>">
+            <%= check_box_tag 'settings[allowed_user_ids][]', u.id.to_s,
+                  scd_allowed_ids.include?(u.id.to_s),
+                  id: "scd-user-#{u.id}", class: 'scd-user-cb', onchange: 'scdUpdateCount()' %>
+            <span><%= u.name %></span>
+            <span class="scd-login">(<%= u.login %>)</span>
+          </label>
+        <% end %>
+      </div>
+      <p class="scd-hint">
+        Only ticked users see the <strong>Dashboard</strong> tab (and only on projects they can already view).
+      </p>
+    </div>
+
+  </div>
+</div>
+
+<script>
+function scdFilterUsers() {
+  var q = document.getElementById('scd-user-filter').value.trim().toLowerCase();
+  document.querySelectorAll('#scd-user-list .scd-user-row').forEach(function (row) {
+    var match = !q || row.getAttribute('data-search').indexOf(q) !== -1;
+    row.classList.toggle('scd-hidden', !match);
+  });
+}
+function scdSetVisible(checked) {
+  document.querySelectorAll('#scd-user-list .scd-user-row:not(.scd-hidden) .scd-user-cb')
+    .forEach(function (cb) { cb.checked = checked; });
+  scdUpdateCount();
+}
+function scdUpdateCount() {
+  var n = document.querySelectorAll('#scd-user-list .scd-user-cb:checked').length;
+  document.getElementById('scd-user-count').textContent = n + ' user(s) selected';
+}
+scdUpdateCount();
+</script>

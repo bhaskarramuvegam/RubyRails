@@ -580,9 +580,13 @@ module RedmineParentToChildUpdate
           # in Rails 5+, which fails the is_a?(Hash) check inside save_attachments silently.
           # Use Attachment.create! directly instead.
           if params[:attachments].present?
+            Rails.logger.info("[PCU] attachments received: #{params[:attachments].keys.inspect}")
             params[:attachments].each do |_idx, att_params|
               file = att_params[:file]
-              next unless file.respond_to?(:read)
+              unless file.respond_to?(:read)
+                Rails.logger.warn("[PCU] attachment #{_idx} skipped: no file data")
+                next
+              end
               begin
                 Attachment.create!(
                   container:   primary_child,
