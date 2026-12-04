@@ -1,0 +1,34 @@
+<% html_title 'Tracker Migration logs' %>
+<%= render partial: 'external_internal_tracker_migration/styles' %>
+
+<div class="contextual">
+  <%= link_to 'Back to the tool', tracker_migration_path, class: 'icon icon-back' %>
+</div>
+
+<h2>Tracker Migration &mdash; previous runs</h2>
+<p class="eitm-hint">Log folder: <code><%= ExternalInternalTrackerMigration::Access.log_root %></code></p>
+
+<% if @runs.empty? %>
+  <p class="nodata"><%= l(:label_no_data) %></p>
+<% else %>
+  <table class="list">
+    <thead><tr><th>Run (folder)</th><th>Time</th><th>Mode</th><th>Files</th></tr></thead>
+    <tbody>
+      <% @runs.each do |r| %>
+        <% summary = (File.read(File.join(r[:dir], 'summary.txt'), encoding: 'UTF-8') rescue '') %>
+        <tr>
+          <td><%= link_to r[:run_id], tracker_migration_log_path(run_id: r[:run_id]) %></td>
+          <td><%= format_time(r[:time]) %></td>
+          <td><%= summary[/^Mode\s*:\s*(.+)$/, 1] || 'in progress / unknown' %></td>
+          <td>
+            <% ExternalInternalTrackerMigration::RunLogger::FILES.each do |f| %>
+              <% if File.exist?(File.join(r[:dir], f)) %>
+                <%= link_to f, tracker_migration_log_file_path(run_id: r[:run_id], file: f) %>
+              <% end %>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

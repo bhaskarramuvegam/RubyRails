@@ -1,0 +1,442 @@
+<% html_title 'Tracker Migration' %>
+<%= render partial: 'external_internal_tracker_migration/styles' %>
+
+<div class="contextual">
+  <%= link_to 'Previous runs / logs', tracker_migration_logs_path, class: 'icon icon-history' %>
+</div>
+
+<h2>Tracker Migration &mdash; Internal &rarr; External</h2>
+
+<p class="eitm-intro">
+  Every task of the selected <strong>internal</strong> project must have a <em>Related to</em> task in the
+  <strong>external</strong> project. Tasks that already have one are skipped (noted in the info log);
+  for the others the external task is created with the fields you tick below and related to the internal task.
+  Only <strong><%= ExternalInternalTrackerMigration::Access.customer_keywords.join(' / ') %></strong> projects are listed.
+</p>
+
+<% unless @cross_project %>
+  <div class="flash warning">
+    Cross-project task relations are <strong>disabled</strong>
+    (Administration &raquo; Settings &raquo; Issue tracking &raquo; <em>Allow cross-project issue relations</em>).
+    Dry runs work, but a live run is blocked until it is enabled.
+  </div>
+<% end %>
+
+<%= form_tag tracker_migration_run_path, id: 'eitm-form' do %>
+  <%= hidden_field_tag :internal_id, '', id: 'eitm-internal-id' %>
+  <%= hidden_field_tag :external_id, '', id: 'eitm-external-id' %>
+
+  <%# ── Step 1: project pair ─────────────────────────────────────────── %>
+  <div class="eitm-box">
+    <div class="eitm-box-head"><span class="eitm-step">1</span> Select one project pair</div>
+    <div class="eitm-box-body">
+      <div class="eitm-pair-grid">
+        <% [[:internal, 'Internal projects'], [:external, 'External projects']].each do |side, title| %>
+          <div class="eitm-col" id="eitm-col-<%= side %>">
+            <div class="eitm-col-head"><%= title %></div>
+            <input type="text" class="eitm-filter" placeholder="Filter..." data-side="<%= side %>">
+            <div class="eitm-list" id="eitm-list-<%= side %>">
+              <% entries = @catalog[side] %>
+              <% if entries.empty? %>
+                <p class="eitm-empty">No <%= side %> <%= ExternalInternalTrackerMigration::Access.customer_keywords.join(' / ') %> project found.
+                  Check the plugin configuration.</p>
+              <% end %>
+              <% entries.group_by { |e| e[:customer] }.each do |customer, list| %>
+                <div class="eitm-group" data-customer="<%= customer %>">
+                  <div class="eitm-group-head"><%= customer %></div>
+                  <% list.each do |e| %>
+                    <label class="eitm-project" style="padding-left:<%= 8 + [e[:level], 6].min * 14 %>px"
+                           data-customer="<%= e[:customer] %>" data-search="<%= e[:path].downcase %>"
+                           title="<%= e[:path] %>">
+                      <input type="radio" name="eitm_<%= side %>" value="<%= e[:id] %>"
+                             data-side="<%= side %>" data-name="<%= e[:name] %>" data-customer="<%= e[:customer] %>">
+                      <span><%= e[:name] %></span>
+                      <span class="eitm-ident"><%= e[:identifier] %></span>
+                    </label>
+                  <% end %>
+                </div>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+      </div>
+
+      <div class="eitm-pair" id="eitm-pair">
+        <span class="eitm-pair-side" id="eitm-pair-internal">&mdash; internal project &mdash;</span>
+        <span class="eitm-arrow">&rarr;</span>
+        <span class="eitm-pair-side" id="eitm-pair-external">&mdash; external project &mdash;</span>
+        <button type="button" id="eitm-clear" class="eitm-small">Clear</button>
+      </div>
+      <p class="eitm-hint">Selecting an internal project only shows external projects of the same customer.</p>
+    </div>
+  </div>
+
+  <div id="eitm-details" style="display:none;">
+    <div id="eitm-loading" class="eitm-loading">Loading&hellip;</div>
+    <div id="eitm-error" class="flash error" style="display:none;"></div>
+
+    <div id="eitm-content" style="display:none;">
+      <%# ── Step 2: scope ──────────────────────────────────────────────── %>
+      <div class="eitm-box">
+        <div class="eitm-box-head"><span class="eitm-step">2</span> Internal tasks to check</div>
+        <div class="eitm-box-body">
+          <div class="eitm-options-row">
+            <label><%= check_box_tag :include_subprojects, '1', false, id: 'eitm-subprojects', class: 'eitm-reload' %>
+              Include sub-projects of the internal project</label>
+            <label><%= check_box_tag :open_only, '1', false, id: 'eitm-open-only', class: 'eitm-reload' %>
+              Open tasks only</label>
+          </div>
+          <table class="list eitm-table">
+            <thead>
+              <tr>
+                <th style="width:30px;"><input type="checkbox" id="eitm-trackers-all" checked title="All / none"></th>
+                <th>Internal tracker</th>
+                <th>Tasks</th>
+                <th>Already related to external</th>
+                <th>External task to create</th>
+                <th>Tracker in external project</th>
+              </tr>
+            </thead>
+            <tbody id="eitm-trackers"></tbody>
+            <tfoot id="eitm-trackers-total"></tfoot>
+          </table>
+
+          <div class="eitm-options-row">
+            <label for="eitm-fallback">If the internal tracker is not enabled in the external project, create as:</label>
+            <select name="fallback_tracker_id" id="eitm-fallback"></select>
+          </div>
+        </div>
+      </div>
+
+      <%# ── Step 3: fields ─────────────────────────────────────────────── %>
+      <div class="eitm-box">
+        <div class="eitm-box-head"><span class="eitm-step">3</span> Fields to copy into the external task</div>
+        <div class="eitm-box-body">
+          <div class="eitm-subhead">
+            Standard fields
+            <button type="button" class="eitm-small" data-check="std" data-value="1">All</button>
+            <button type="button" class="eitm-small" data-check="std" data-value="0">None</button>
+          </div>
+          <div class="eitm-field-grid" id="eitm-std-fields"></div>
+
+          <div class="eitm-subhead">
+            Custom fields
+            <button type="button" class="eitm-small" data-check="cf" data-value="1">All</button>
+            <button type="button" class="eitm-small" data-check="cf" data-value="0">None</button>
+            <button type="button" class="eitm-small" data-check="cf-both">Only fields in both projects</button>
+            <input type="text" id="eitm-cf-filter" placeholder="Filter custom fields...">
+          </div>
+          <table class="list eitm-table">
+            <thead>
+              <tr>
+                <th style="width:30px;"></th>
+                <th>Custom field</th>
+                <th>Format</th>
+                <th>Internal project</th>
+                <th>External project</th>
+                <th>Trackers</th>
+              </tr>
+            </thead>
+            <tbody id="eitm-cf-fields"></tbody>
+          </table>
+          <p class="eitm-hint">
+            A value is copied only when the custom field is enabled for the external project and tracker;
+            otherwise a warning is logged. Values that are invalid in the external project (for example a user who
+            is not a member there) are left empty and logged.
+          </p>
+          <label>
+            <%= check_box_tag :enable_custom_fields, '1', false, id: 'eitm-enable-cf' %>
+            Enable the ticked custom fields on the external project and its trackers when they are missing
+            <span class="eitm-warn-text">(changes the custom field configuration)</span>
+          </label>
+        </div>
+      </div>
+
+      <%# ── Step 4: run ────────────────────────────────────────────────── %>
+      <div class="eitm-box">
+        <div class="eitm-box-head"><span class="eitm-step">4</span> Run</div>
+        <div class="eitm-box-body">
+          <div class="eitm-options-row">
+            <label><%= radio_button_tag :mode, 'dry', true, id: 'eitm-mode-dry' %>
+              <strong>Dry run</strong> &mdash; check everything and write the log, create nothing</label>
+            <label><%= radio_button_tag :mode, 'live', false, id: 'eitm-mode-live' %>
+              <strong>Live run</strong> &mdash; create the external tasks and relations</label>
+          </div>
+          <div class="eitm-options-row">
+            <label><%= check_box_tag :notify, '1', false, id: 'eitm-notify' %> Send e-mail notifications</label>
+            <label for="eitm-limit">Create at most</label>
+            <%= text_field_tag :limit, '', id: 'eitm-limit', size: 6, placeholder: 'all' %>
+            <span class="eitm-hint-inline">tasks in this run (run again to continue; linked tasks are skipped)</span>
+          </div>
+          <p id="eitm-run-summary" class="eitm-run-summary"></p>
+          <%= submit_tag 'Run migration', id: 'eitm-submit', class: 'button-positive' %>
+          <p class="eitm-hint">
+            Every run writes its own time-stamped log folder in
+            <code><%= ExternalInternalTrackerMigration::Access.log_root %></code>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+<% end %>
+
+<% if @recent_runs.any? %>
+  <h3>Recent runs</h3>
+  <ul class="eitm-recent">
+    <% @recent_runs.each do |r| %>
+      <li><%= link_to r[:run_id], tracker_migration_log_path(run_id: r[:run_id]) %>
+        <span class="eitm-ident"><%= format_time(r[:time]) %></span></li>
+    <% end %>
+  </ul>
+<% end %>
+
+<%= javascript_tag do %>
+(function () {
+  var previewUrl = <%= raw tracker_migration_preview_path.to_json %>;
+  var form       = document.getElementById('eitm-form');
+  var state      = { internal: null, external: null, std: null, cf: null, trackers: null };
+  var lastData   = null;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function $(id) { return document.getElementById(id); }
+  function all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  // ── Project pair ─────────────────────────────────────────────────────
+  function selected(side) {
+    var r = document.querySelector('input[name="eitm_' + side + '"]:checked');
+    return r ? { id: r.value, name: r.getAttribute('data-name'), customer: r.getAttribute('data-customer') } : null;
+  }
+
+  function applyCustomerFilter() {
+    var internal = selected('internal');
+    all('#eitm-list-external .eitm-group').forEach(function (g) {
+      var hide = internal && g.getAttribute('data-customer') !== internal.customer;
+      g.classList.toggle('eitm-hidden-customer', !!hide);
+    });
+    var external = selected('external');
+    if (internal && external && external.customer !== internal.customer) {
+      document.querySelector('input[name="eitm_external"]:checked').checked = false;
+    }
+  }
+
+  function updatePair() {
+    applyCustomerFilter();
+    var internal = selected('internal');
+    var external = selected('external');
+    $('eitm-internal-id').value = internal ? internal.id : '';
+    $('eitm-external-id').value = external ? external.id : '';
+    $('eitm-pair-internal').innerHTML = internal ? esc(internal.name) : '&mdash; internal project &mdash;';
+    $('eitm-pair-external').innerHTML = external ? esc(external.name) : '&mdash; external project &mdash;';
+    $('eitm-pair').classList.toggle('eitm-pair-ready', !!(internal && external));
+
+    var key = internal && external ? internal.id + '-' + external.id : null;
+    if (!key) {
+      $('eitm-details').style.display = 'none';
+      state.key = null;
+      return;
+    }
+    if (key !== state.key) {
+      state.key = key;
+      state.std = state.cf = state.trackers = null; // new pair: start from defaults
+      loadPreview();
+    }
+  }
+
+  all('input[name="eitm_internal"], input[name="eitm_external"]').forEach(function (r) {
+    r.addEventListener('change', updatePair);
+  });
+  $('eitm-clear').addEventListener('click', function () {
+    all('input[name="eitm_internal"], input[name="eitm_external"]').forEach(function (r) { r.checked = false; });
+    updatePair();
+  });
+  all('.eitm-filter').forEach(function (input) {
+    input.addEventListener('input', function () {
+      var q = input.value.trim().toLowerCase();
+      all('#eitm-list-' + input.getAttribute('data-side') + ' .eitm-project').forEach(function (row) {
+        row.classList.toggle('eitm-hidden', !!q && row.getAttribute('data-search').indexOf(q) === -1);
+      });
+    });
+  });
+
+  // ── Preview ──────────────────────────────────────────────────────────
+  function remember() {
+    if (!lastData) return;
+    state.std = {}; state.cf = {}; state.trackers = {};
+    all('input[name="standard_fields[]"]').forEach(function (c) { state.std[c.value] = c.checked; });
+    all('input[name="custom_field_ids[]"]').forEach(function (c) { state.cf[c.value] = c.checked; });
+    all('input[name="tracker_ids[]"]').forEach(function (c) { state.trackers[c.value] = c.checked; });
+  }
+
+  function loadPreview() {
+    remember();
+    $('eitm-details').style.display = '';
+    $('eitm-loading').style.display = '';
+    $('eitm-content').style.display = 'none';
+    $('eitm-error').style.display = 'none';
+    var qs = 'internal_id=' + encodeURIComponent($('eitm-internal-id').value) +
+             '&external_id=' + encodeURIComponent($('eitm-external-id').value) +
+             '&include_subprojects=' + ($('eitm-subprojects').checked ? '1' : '0') +
+             '&open_only=' + ($('eitm-open-only').checked ? '1' : '0');
+    var expected = state.key;
+    fetch(previewUrl + '?' + qs, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+      .then(function (res) { return res.json().then(function (j) { return { ok: res.ok, json: j }; }); })
+      .then(function (r) {
+        if (expected !== state.key) return; // selection changed meanwhile
+        $('eitm-loading').style.display = 'none';
+        if (!r.ok) { showError(r.json.error || 'Could not load the project pair.'); return; }
+        lastData = r.json;
+        render(r.json);
+        $('eitm-content').style.display = '';
+      })
+      .catch(function (e) {
+        $('eitm-loading').style.display = 'none';
+        showError('Could not load the project pair: ' + e);
+      });
+  }
+
+  function showError(msg) {
+    $('eitm-error').textContent = msg;
+    $('eitm-error').style.display = '';
+  }
+
+  function pick(map, key, dflt) {
+    return map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : dflt;
+  }
+
+  function render(d) {
+    // Trackers
+    var tb = '', tot = 0, lnk = 0, mis = 0;
+    d.trackers.forEach(function (t) {
+      var checked = pick(state.trackers, String(t.id), t.total > 0);
+      tot += t.total; lnk += t.linked; mis += t.missing;
+      tb += '<tr>' +
+        '<td><input type="checkbox" name="tracker_ids[]" value="' + t.id + '"' + (checked ? ' checked' : '') + '></td>' +
+        '<td>' + esc(t.name) + '</td>' +
+        '<td>' + t.total + '</td>' +
+        '<td>' + t.linked + '</td>' +
+        '<td><strong>' + t.missing + '</strong></td>' +
+        '<td>' + (t.in_external ? '<span class="eitm-badge eitm-ok">same tracker</span>'
+                                : '<span class="eitm-badge eitm-no">not enabled &rarr; fallback</span>') + '</td>' +
+        '</tr>';
+    });
+    if (!d.trackers.length) tb = '<tr><td colspan="6" class="eitm-empty">No tasks in this project.</td></tr>';
+    $('eitm-trackers').innerHTML = tb;
+    $('eitm-trackers-total').innerHTML = '<tr class="eitm-total"><td></td><td>Total</td><td>' + tot + '</td><td>' +
+      lnk + '</td><td><strong>' + mis + '</strong></td><td></td></tr>';
+
+    // Fallback tracker
+    var fb = '<option value="">(none &mdash; log an error)</option>';
+    d.external_trackers.forEach(function (t) { fb += '<option value="' + t.id + '">' + esc(t.name) + '</option>'; });
+    var prevFb = $('eitm-fallback').value;
+    $('eitm-fallback').innerHTML = fb;
+    if (prevFb) $('eitm-fallback').value = prevFb;
+
+    // Standard fields
+    var sf = '';
+    d.standard_fields.forEach(function (f) {
+      var checked = f.locked || pick(state.std, f.key, f.default);
+      sf += '<label class="eitm-field' + (f.locked ? ' eitm-locked' : '') + '" title="' + esc(f.hint || '') + '">' +
+        '<input type="checkbox" class="eitm-std" name="standard_fields[]" value="' + esc(f.key) + '"' +
+        (checked ? ' checked' : '') + (f.locked ? ' onclick="return false;"' : '') + '> ' +
+        '<span>' + esc(f.label) + '</span>' +
+        (f.hint ? '<span class="eitm-field-hint">' + esc(f.hint) + '</span>' : '') +
+        '</label>';
+    });
+    $('eitm-std-fields').innerHTML = sf;
+
+    // Custom fields
+    var cf = '';
+    d.custom_fields.forEach(function (f) {
+      var checked = pick(state.cf, String(f.id), f.default);
+      cf += '<tr class="eitm-cf-row' + (f.in_internal ? '' : ' eitm-dim') + '" data-search="' + esc(f.name.toLowerCase()) +
+        '" data-both="' + (f.in_internal && f.in_external ? '1' : '0') + '">' +
+        '<td><input type="checkbox" class="eitm-cf" name="custom_field_ids[]" value="' + f.id + '"' + (checked ? ' checked' : '') + '></td>' +
+        '<td>' + esc(f.name) + (f.required ? ' <span class="eitm-req">*</span>' : '') + '</td>' +
+        '<td>' + esc(f.format) + '</td>' +
+        '<td>' + (f.in_internal ? '<span class="eitm-badge eitm-ok">enabled</span>' : '<span class="eitm-badge">not used</span>') + '</td>' +
+        '<td>' + (f.in_external ? '<span class="eitm-badge eitm-ok">enabled</span>' : '<span class="eitm-badge eitm-no">not enabled</span>') + '</td>' +
+        '<td class="eitm-trackers-cell">' + esc(f.trackers.join(', ')) + '</td>' +
+        '</tr>';
+    });
+    if (!d.custom_fields.length) cf = '<tr><td colspan="6" class="eitm-empty">No task custom fields defined.</td></tr>';
+    $('eitm-cf-fields').innerHTML = cf;
+    filterCf();
+    updateSummary();
+  }
+
+  // ── Field helpers ────────────────────────────────────────────────────
+  function filterCf() {
+    var q = $('eitm-cf-filter').value.trim().toLowerCase();
+    all('#eitm-cf-fields .eitm-cf-row').forEach(function (row) {
+      row.classList.toggle('eitm-hidden', !!q && row.getAttribute('data-search').indexOf(q) === -1);
+    });
+  }
+  $('eitm-cf-filter').addEventListener('input', filterCf);
+
+  all('[data-check]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var kind = btn.getAttribute('data-check');
+      if (kind === 'std') {
+        all('input.eitm-std').forEach(function (c) {
+          if (c.value !== 'subject') c.checked = btn.getAttribute('data-value') === '1';
+        });
+      } else if (kind === 'cf') {
+        all('#eitm-cf-fields .eitm-cf-row:not(.eitm-hidden) input.eitm-cf').forEach(function (c) {
+          c.checked = btn.getAttribute('data-value') === '1';
+        });
+      } else if (kind === 'cf-both') {
+        all('#eitm-cf-fields .eitm-cf-row').forEach(function (row) {
+          row.querySelector('input.eitm-cf').checked = row.getAttribute('data-both') === '1';
+        });
+      }
+      updateSummary();
+    });
+  });
+
+  $('eitm-trackers-all').addEventListener('change', function () {
+    var on = this.checked;
+    all('input[name="tracker_ids[]"]').forEach(function (c) { c.checked = on; });
+    updateSummary();
+  });
+  all('.eitm-reload').forEach(function (c) { c.addEventListener('change', loadPreview); });
+  form.addEventListener('change', updateSummary);
+
+  function updateSummary() {
+    if (!lastData) return;
+    var ids = {};
+    all('input[name="tracker_ids[]"]:checked').forEach(function (c) { ids[c.value] = true; });
+    var missing = 0, linked = 0;
+    lastData.trackers.forEach(function (t) { if (ids[t.id]) { missing += t.missing; linked += t.linked; } });
+    var live = $('eitm-mode-live').checked;
+    var std = all('input[name="standard_fields[]"]:checked').length;
+    var cf  = all('input[name="custom_field_ids[]"]:checked').length;
+    $('eitm-run-summary').innerHTML =
+      (live ? '<strong class="eitm-warn-text">LIVE:</strong> create up to ' : 'Dry run: check ') +
+      '<strong>' + missing + '</strong> external task(s) in <strong>' + esc(lastData.external.name) +
+      '</strong>, skip <strong>' + linked + '</strong> already related task(s); copying ' +
+      std + ' standard and ' + cf + ' custom field(s).';
+    $('eitm-submit').value = live ? 'Run live migration' : 'Run dry run';
+  }
+
+  form.addEventListener('submit', function (e) {
+    if (!$('eitm-internal-id').value || !$('eitm-external-id').value) {
+      e.preventDefault(); alert('Select one internal and one external project.'); return;
+    }
+    if (!all('input[name="tracker_ids[]"]:checked').length) {
+      e.preventDefault(); alert('Select at least one internal tracker.'); return;
+    }
+    if ($('eitm-mode-live').checked) {
+      var msg = 'LIVE RUN\n\n' + $('eitm-run-summary').textContent + '\n\nThis creates tasks and relations. Continue?';
+      if (!confirm(msg)) { e.preventDefault(); return; }
+    }
+    $('eitm-submit').disabled = true;
+    $('eitm-submit').value = 'Running... please wait';
+  });
+
+  updatePair();
+})();
+<% end %>

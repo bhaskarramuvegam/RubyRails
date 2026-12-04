@@ -1,0 +1,129 @@
+<%- @settings ||= {} %>
+<%
+  eitm_allowed_ids = Array(@settings['allowed_user_ids']).map(&:to_s).reject(&:blank?)
+  eitm_users       = User.active.where(type: 'User').sorted.to_a
+  eitm_catalog     = (ExternalInternalTrackerMigration::Access.catalog rescue { internal: [], external: [] })
+%>
+
+<style>
+.eitm-s-box        { border:1px solid #ddd; border-radius:4px; margin-bottom:20px; }
+.eitm-s-head       { padding:9px 14px; background:#f5f5f5; border-bottom:1px solid #ddd; font-weight:bold; font-size:13px; }
+.eitm-s-body       { padding:14px 16px; }
+.eitm-s-setting    { margin-bottom:14px; }
+.eitm-s-setting > label { font-weight:bold; display:block; margin-bottom:4px; font-size:13px; }
+.eitm-s-setting label.inline { display:inline; font-weight:normal; }
+.eitm-s-hint       { color:#777; font-size:12px; margin-top:3px; }
+.eitm-s-toolbar    { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+.eitm-s-toolbar input[type=text] { width:260px; padding:5px 8px; }
+.eitm-s-count      { font-size:12px; color:#555; margin-left:auto; }
+.eitm-s-list       { max-height:300px; overflow-y:auto; border:1px solid #ddd; border-radius:3px; padding:4px 0; max-width:640px; background:#fff; }
+.eitm-s-row        { display:flex; align-items:center; gap:8px; padding:4px 10px; font-size:13px; cursor:pointer; }
+.eitm-s-row:hover  { background:#f3f7fb; }
+.eitm-s-row.eitm-s-hidden { display:none; }
+.eitm-s-login      { color:#888; font-size:12px; }
+.eitm-s-cols       { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.eitm-s-cols ul    { margin:4px 0; padding-left:18px; font-size:12px; max-height:220px; overflow-y:auto; }
+</style>
+
+<div class="eitm-s-box">
+  <div class="eitm-s-head">General</div>
+  <div class="eitm-s-body">
+    <div class="eitm-s-setting">
+      <label class="inline">
+        <%= hidden_field_tag 'settings[enabled]', '0', id: nil %>
+        <%= check_box_tag 'settings[enabled]', '1', @settings['enabled'].to_s == '1', id: 'eitm-s-enabled' %>
+        Enable Tracker Migration
+      </label>
+    </div>
+
+    <div class="eitm-s-setting">
+      <label for="eitm-s-log-dir">Log folder</label>
+      <%= text_field_tag 'settings[log_dir]', @settings['log_dir'], id: 'eitm-s-log-dir', size: 70,
+            placeholder: Rails.root.join('log', 'external_internal_tracker_migration').to_s %>
+      <p class="eitm-s-hint">Each run creates a time-stamped sub-folder here. Blank = <code>&lt;redmine&gt;/log/external_internal_tracker_migration</code>.</p>
+    </div>
+  </div>
+</div>
+
+<div class="eitm-s-box">
+  <div class="eitm-s-head">Which projects are offered</div>
+  <div class="eitm-s-body">
+    <div class="eitm-s-setting">
+      <label for="eitm-s-customers">Customers (one per line)</label>
+      <%= text_area_tag 'settings[customers]', @settings['customers'], id: 'eitm-s-customers', rows: 3, cols: 40 %>
+      <p class="eitm-s-hint">A project belongs to a customer when its name, or a parent project's name, contains the keyword.
+        Projects of any other customer are never offered and are rejected by the server.</p>
+    </div>
+    <div class="eitm-s-setting">
+      <label>Internal / external marker words</label>
+      Internal: <%= text_field_tag 'settings[internal_marker]', @settings['internal_marker'], size: 15 %>
+      &nbsp; External: <%= text_field_tag 'settings[external_marker]', @settings['external_marker'], size: 15 %>
+      <p class="eitm-s-hint">Matched as a whole word in the project name or the nearest parent name, e.g. <code>Surventis (Internal)</code>.</p>
+    </div>
+
+    <div class="eitm-s-setting">
+      <label>Currently resolved projects (saved settings)</label>
+      <div class="eitm-s-cols">
+        <% [[:internal, 'Internal'], [:external, 'External']].each do |side, title| %>
+          <div>
+            <strong><%= title %> (<%= eitm_catalog[side].size %>)</strong>
+            <ul>
+              <% eitm_catalog[side].each do |e| %>
+                <li><%= e[:path] %> <span class="eitm-s-login">[<%= e[:customer] %>]</span></li>
+              <% end %>
+              <% if eitm_catalog[side].empty? %><li><em>none</em></li><% end %>
+            </ul>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="eitm-s-box">
+  <div class="eitm-s-head">Who can use the tool</div>
+  <div class="eitm-s-body">
+    <div class="eitm-s-setting">
+      <label class="inline">
+        <%= hidden_field_tag 'settings[allow_admins]', '0', id: nil %>
+        <%= check_box_tag 'settings[allow_admins]', '1', @settings['allow_admins'].to_s == '1', id: 'eitm-s-allow-admins' %>
+        Always allow Redmine administrators
+      </label>
+    </div>
+
+    <div class="eitm-s-setting">
+      <label>Allowed users</label>
+      <div class="eitm-s-toolbar">
+        <input type="text" id="eitm-s-filter" placeholder="Filter by name or login..." oninput="eitmFilterUsers()">
+        <span class="eitm-s-count" id="eitm-s-count"></span>
+      </div>
+      <%= hidden_field_tag 'settings[allowed_user_ids][]', '', id: nil %>
+      <div class="eitm-s-list" id="eitm-s-list">
+        <% eitm_users.each do |u| %>
+          <label class="eitm-s-row" data-search="<%= "#{u.name} #{u.login}".downcase %>">
+            <%= check_box_tag 'settings[allowed_user_ids][]', u.id.to_s, eitm_allowed_ids.include?(u.id.to_s),
+                  id: "eitm-s-user-#{u.id}", class: 'eitm-s-cb', onchange: 'eitmUpdateCount()' %>
+            <span><%= u.name %></span>
+            <span class="eitm-s-login">(<%= u.login %>)</span>
+          </label>
+        <% end %>
+      </div>
+      <p class="eitm-s-hint">Non-admin users also need <em>Add issues</em> on the external project and
+        <em>Manage issue relations</em> on the internal project.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+function eitmFilterUsers() {
+  var q = document.getElementById('eitm-s-filter').value.trim().toLowerCase();
+  document.querySelectorAll('#eitm-s-list .eitm-s-row').forEach(function (row) {
+    row.classList.toggle('eitm-s-hidden', !!q && row.getAttribute('data-search').indexOf(q) === -1);
+  });
+}
+function eitmUpdateCount() {
+  var n = document.querySelectorAll('#eitm-s-list .eitm-s-cb:checked').length;
+  document.getElementById('eitm-s-count').textContent = n + ' user(s) selected';
+}
+eitmUpdateCount();
+</script>

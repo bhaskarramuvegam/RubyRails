@@ -1,0 +1,64 @@
+<% html_title "Tracker Migration #{@run_id}" %>
+<%= render partial: 'external_internal_tracker_migration/styles' %>
+
+<div class="contextual">
+  <%= link_to 'All runs', tracker_migration_logs_path, class: 'icon icon-history' %>
+  <%= link_to 'Back to the tool', tracker_migration_path, class: 'icon icon-back' %>
+</div>
+
+<h2>Tracker Migration run <%= @run_id %></h2>
+
+<% counts = @counts %>
+<div class="eitm-stats">
+  <% [['CREATED', 'Created'], ['WOULD CREATE', 'Would create (dry run)'], ['SKIPPED', 'Skipped (already related)'], ['FAILED', 'Failed']].each do |key, label| %>
+    <% next if key == 'WOULD CREATE' && counts[key] == 0 %>
+    <div class="eitm-stat"><b class="eitm-act-<%= key.tr(' ', '-') %>"><%= counts[key] %></b><span><%= label %></span></div>
+  <% end %>
+</div>
+
+<p>
+  <strong>Log files:</strong>
+  <% @files.each do |f| %>
+    <%= link_to f, tracker_migration_log_file_path(run_id: @run_id, file: f), class: 'icon icon-save' %>
+  <% end %>
+</p>
+
+<% if @summary %>
+  <h3>Summary</h3>
+  <pre class="eitm-pre"><%= @summary %></pre>
+<% end %>
+
+<% if @errors.present? %>
+  <h3>Errors</h3>
+  <pre class="eitm-pre"><%= @errors %></pre>
+<% end %>
+
+<h3>Results</h3>
+<% if @rows.empty? %>
+  <p class="nodata"><%= l(:label_no_data) %></p>
+<% else %>
+  <% if @row_count > @rows.size %>
+    <p class="eitm-hint">Showing the first <%= @rows.size %> of <%= @row_count %> rows &mdash; download results.csv for all.</p>
+  <% end %>
+  <table class="list">
+    <thead>
+      <tr><th>Internal task</th><th>Subject</th><th>Tracker</th><th>Action</th><th>External task</th><th>Message</th></tr>
+    </thead>
+    <tbody>
+      <% @rows.each do |r| %>
+        <tr>
+          <td><%= link_to "##{r['Internal task']}", issue_path(r['Internal task']) %></td>
+          <td><%= r['Internal subject'] %></td>
+          <td><%= r['Internal tracker'] %></td>
+          <td class="eitm-act-<%= r['Action'].to_s.tr(' ', '-') %>"><%= r['Action'] %></td>
+          <td>
+            <% r['External task'].to_s.split(' ').each do |id| %>
+              <%= link_to "##{id}", issue_path(id) %>
+            <% end %>
+          </td>
+          <td><%= r['Message'] %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

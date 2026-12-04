@@ -1,0 +1,61 @@
+<style>
+.eitm-intro        { color:#444; max-width:980px; }
+.eitm-box          { border:1px solid #ddd; border-radius:4px; margin-bottom:18px; background:#fff; }
+.eitm-box-head     { padding:9px 14px; background:#f5f5f5; border-bottom:1px solid #ddd; font-weight:bold; font-size:13px; color:#333; }
+.eitm-box-body     { padding:14px 16px; }
+.eitm-step         { display:inline-block; width:20px; height:20px; line-height:20px; border-radius:50%; background:#628db6;
+                     color:#fff; text-align:center; font-size:12px; margin-right:6px; }
+.eitm-pair-grid    { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+@media (max-width: 800px) { .eitm-pair-grid { grid-template-columns:1fr; } }
+.eitm-col          { border:1px solid #ddd; border-radius:4px; display:flex; flex-direction:column; min-width:0; }
+.eitm-col-head     { padding:7px 10px; font-weight:bold; border-bottom:1px solid #ddd; }
+#eitm-col-internal .eitm-col-head { background:#eef4fa; }
+#eitm-col-external .eitm-col-head { background:#f1f8ee; }
+.eitm-filter       { margin:8px 10px; padding:5px 8px; width:calc(100% - 20px); box-sizing:border-box; }
+.eitm-list         { max-height:340px; overflow-y:auto; padding-bottom:6px; }
+.eitm-group-head   { padding:5px 10px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#777; background:#fafafa;
+                     border-top:1px solid #eee; border-bottom:1px solid #eee; }
+.eitm-project      { display:flex; align-items:center; gap:6px; padding:4px 10px; cursor:pointer; font-size:13px; }
+.eitm-project:hover { background:#f3f7fb; }
+.eitm-project input:checked + span { font-weight:bold; }
+.eitm-ident        { color:#999; font-size:11px; margin-left:auto; }
+.eitm-hidden, .eitm-hidden-customer { display:none !important; }
+.eitm-pair         { margin-top:14px; padding:10px 14px; border:1px dashed #bbb; border-radius:4px; display:flex; align-items:center;
+                     gap:12px; flex-wrap:wrap; color:#888; }
+.eitm-pair-ready   { border:1px solid #6a9f4b; background:#f3faef; color:#222; }
+.eitm-pair-side    { font-weight:bold; }
+.eitm-arrow        { font-size:18px; }
+.eitm-small        { padding:2px 8px; font-size:11px; cursor:pointer; margin-left:4px; }
+.eitm-hint         { color:#777; font-size:12px; margin:6px 0 0; }
+.eitm-hint-inline  { color:#777; font-size:12px; }
+.eitm-options-row  { display:flex; gap:18px; align-items:center; flex-wrap:wrap; margin:6px 0 10px; }
+.eitm-table        { margin:6px 0 10px; }
+.eitm-table td, .eitm-table th { text-align:left; }
+.eitm-total td     { font-weight:bold; background:#fafafa; }
+.eitm-subhead      { font-weight:bold; margin:10px 0 6px; display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.eitm-subhead input[type=text] { margin-left:auto; padding:3px 8px; width:220px; font-weight:normal; }
+.eitm-field-grid   { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:6px 14px; margin-bottom:8px; }
+.eitm-field        { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px; font-size:13px; }
+.eitm-field-hint   { flex-basis:100%; color:#999; font-size:11px; padding-left:20px; }
+.eitm-locked       { color:#555; }
+.eitm-badge        { display:inline-block; padding:1px 7px; border-radius:9px; font-size:11px; background:#eee; color:#666; }
+.eitm-ok           { background:#dff0d8; color:#2d6a1e; }
+.eitm-no           { background:#fbe3d6; color:#9a4a1b; }
+.eitm-dim td       { color:#999; }
+.eitm-req          { color:#c0392b; }
+.eitm-trackers-cell { font-size:11px; color:#777; }
+.eitm-warn-text    { color:#b45309; }
+.eitm-empty        { color:#999; font-style:italic; padding:8px 10px; }
+.eitm-loading      { padding:16px; color:#777; }
+.eitm-run-summary  { background:#f7f7f7; border-left:3px solid #628db6; padding:8px 12px; }
+.eitm-recent       { font-size:13px; }
+.eitm-stats        { display:flex; gap:12px; flex-wrap:wrap; margin:10px 0 16px; }
+.eitm-stat         { border:1px solid #ddd; border-radius:4px; padding:10px 16px; min-width:120px; background:#fff; }
+.eitm-stat b       { display:block; font-size:22px; }
+.eitm-stat span    { color:#777; font-size:12px; }
+.eitm-pre          { background:#fafafa; border:1px solid #ddd; padding:10px; max-height:300px; overflow:auto; font-size:12px; white-space:pre-wrap; }
+.eitm-act-CREATED       { color:#2d6a1e; font-weight:bold; }
+.eitm-act-SKIPPED       { color:#777; }
+.eitm-act-FAILED        { color:#c0392b; font-weight:bold; }
+.eitm-act-WOULD-CREATE  { color:#1f5f99; font-weight:bold; }
+</style>
