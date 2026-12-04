@@ -38,8 +38,12 @@ Redmine::Plugin.register :external_internal_tracker_migration do
     # Comma or new-line separated. A project belongs to a customer when its
     # name, or the name of one of its parents, contains the keyword.
     'customers'        => "Surventis\nBASF",
-    # Word that marks the internal / external side of a customer (project
-    # name or one of its parents' names, nearest one wins).
+    # Projects picked in "Configure projects" (left / right side of the tool).
+    # When any are picked, only these are used and the markers are ignored.
+    'internal_project_ids' => [],
+    'external_project_ids' => [],
+    # Fallback when no projects are picked: word that marks the internal /
+    # external side (project name or a parent's name, nearest one wins).
     'internal_marker'  => 'Internal',
     'external_marker'  => 'External',
     # Redmine user IDs (strings) allowed to use the tool besides admins.

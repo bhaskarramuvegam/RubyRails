@@ -1,8 +1,13 @@
 <%- @settings ||= {} %>
 <%
+  eitm_access      = ExternalInternalTrackerMigration::Access
   eitm_allowed_ids = Array(@settings['allowed_user_ids']).map(&:to_s).reject(&:blank?)
   eitm_users       = User.active.where(type: 'User').sorted.to_a
-  eitm_catalog     = (ExternalInternalTrackerMigration::Access.catalog rescue { internal: [], external: [] })
+  eitm_eligible    = (eitm_access.eligible_projects rescue [])
+  eitm_int_ids     = Array(@settings['internal_project_ids']).map(&:to_s).reject(&:blank?)
+  eitm_ext_ids     = Array(@settings['external_project_ids']).map(&:to_s).reject(&:blank?) - eitm_int_ids
+  eitm_catalog     = (eitm_access.catalog rescue { internal: [], external: [] })
+  eitm_projects_js = eitm_eligible.map { |e| { id: e[:id].to_s, name: e[:name], path: e[:path], customer: e[:customer] } }
 %>
 
 <style>
@@ -22,7 +27,58 @@
 .eitm-s-row.eitm-s-hidden { display:none; }
 .eitm-s-login      { color:#888; font-size:12px; }
 .eitm-s-cols       { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+@media (max-width: 800px) { .eitm-s-cols { grid-template-columns:1fr; } }
 .eitm-s-cols ul    { margin:4px 0; padding-left:18px; font-size:12px; max-height:220px; overflow-y:auto; }
+.eitm-s-actions    { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+.eitm-s-btn        { display:inline-block; padding:6px 14px; border-radius:3px; border:1px solid #628db6; background:#fff;
+                     color:#2c5d8c; font-weight:bold; cursor:pointer; text-decoration:none; font-size:13px; }
+.eitm-s-btn:hover  { background:#eef4fa; text-decoration:none; }
+.eitm-s-btn-primary { background:#628db6; color:#fff; }
+.eitm-s-btn-primary:hover { background:#4f7aa3; color:#fff; }
+.eitm-s-dirty      { color:#b45309; font-size:12px; display:none; }
+.eitm-s-mode       { display:inline-block; padding:1px 8px; border-radius:9px; font-size:11px; background:#eee; color:#555; margin-left:6px; }
+.eitm-s-mode.on    { background:#dff0d8; color:#2d6a1e; }
+details.eitm-s-auto summary { cursor:pointer; font-weight:bold; font-size:13px; }
+
+/* ── Popup ─────────────────────────────────────────────────────────── */
+.eitm-m-overlay    { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:10000; display:none;
+                     align-items:flex-start; justify-content:center; padding:40px 16px; overflow-y:auto; }
+.eitm-m-overlay.open { display:flex; }
+.eitm-m            { background:#fff; border-radius:6px; width:100%; max-width:1000px; box-shadow:0 10px 40px rgba(0,0,0,.3);
+                     display:flex; flex-direction:column; max-height:calc(100vh - 80px); }
+.eitm-m-head       { padding:12px 18px; border-bottom:1px solid #ddd; display:flex; align-items:center; }
+.eitm-m-head h3    { margin:0; font-size:16px; }
+.eitm-m-close      { margin-left:auto; border:none; background:none; font-size:22px; cursor:pointer; color:#777; line-height:1; }
+.eitm-m-body       { padding:14px 18px; overflow-y:auto; }
+.eitm-m-grid       { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+@media (max-width: 800px) { .eitm-m-grid { grid-template-columns:1fr; } }
+.eitm-m-col        { border:1px solid #ddd; border-radius:4px; display:flex; flex-direction:column; min-width:0; }
+.eitm-m-col-head   { padding:8px 12px; font-weight:bold; border-bottom:1px solid #ddd; display:flex; align-items:center; gap:8px; }
+.eitm-m-col[data-side=internal] .eitm-m-col-head { background:#eef4fa; }
+.eitm-m-col[data-side=external] .eitm-m-col-head { background:#f1f8ee; }
+.eitm-m-col-head .eitm-m-count { margin-left:auto; font-weight:normal; font-size:12px; color:#555; }
+.eitm-m-search     { position:relative; padding:10px 12px 6px; }
+.eitm-m-search input { width:100%; box-sizing:border-box; padding:6px 9px; font-size:13px; }
+.eitm-m-suggest    { position:absolute; left:12px; right:12px; top:100%; margin-top:-2px; background:#fff; border:1px solid #bbb;
+                     border-radius:0 0 4px 4px; box-shadow:0 6px 16px rgba(0,0,0,.15); max-height:260px; overflow-y:auto;
+                     z-index:2; display:none; }
+.eitm-m-suggest.open { display:block; }
+.eitm-m-opt        { padding:6px 10px; cursor:pointer; font-size:13px; border-bottom:1px solid #f1f1f1; }
+.eitm-m-opt:last-child { border-bottom:none; }
+.eitm-m-opt.active, .eitm-m-opt:hover { background:#eef4fa; }
+.eitm-m-opt small  { display:block; color:#888; font-size:11px; }
+.eitm-m-opt mark   { background:#fff3b0; padding:0; }
+.eitm-m-none       { padding:8px 10px; color:#999; font-style:italic; font-size:12px; }
+.eitm-m-selected   { padding:4px 12px 12px; min-height:120px; max-height:340px; overflow-y:auto; }
+.eitm-m-item       { display:flex; align-items:flex-start; gap:8px; padding:6px 8px; border:1px solid #e3e3e3; border-radius:4px;
+                     margin-top:6px; font-size:13px; background:#fcfcfc; }
+.eitm-m-item small { display:block; color:#888; font-size:11px; }
+.eitm-m-item .eitm-m-tag { font-size:11px; background:#eee; color:#555; padding:1px 7px; border-radius:9px; white-space:nowrap; }
+.eitm-m-item button { margin-left:auto; border:none; background:none; color:#c0392b; font-size:16px; cursor:pointer; line-height:1; }
+.eitm-m-empty      { color:#999; font-style:italic; font-size:12px; padding:10px 0; }
+.eitm-m-foot       { padding:12px 18px; border-top:1px solid #ddd; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.eitm-m-foot .eitm-s-hint { margin:0 auto 0 0; }
+.eitm-m-link       { font-size:11px; color:#777; cursor:pointer; text-decoration:underline; background:none; border:none; padding:0; }
 </style>
 
 <div class="eitm-s-box">
@@ -45,41 +101,73 @@
   </div>
 </div>
 
+<%# ── Projects ──────────────────────────────────────────────────────── %>
 <div class="eitm-s-box">
-  <div class="eitm-s-head">Which projects are offered</div>
+  <div class="eitm-s-head">Projects</div>
   <div class="eitm-s-body">
     <div class="eitm-s-setting">
       <label for="eitm-s-customers">Customers (one per line)</label>
       <%= text_area_tag 'settings[customers]', @settings['customers'], id: 'eitm-s-customers', rows: 3, cols: 40 %>
-      <p class="eitm-s-hint">A project belongs to a customer when its name, or a parent project's name, contains the keyword.
+      <p class="eitm-s-hint">Only projects whose name, or a parent project's name, contains one of these words can be picked.
         Projects of any other customer are never offered and are rejected by the server.</p>
     </div>
-    <div class="eitm-s-setting">
-      <label>Internal / external marker words</label>
-      Internal: <%= text_field_tag 'settings[internal_marker]', @settings['internal_marker'], size: 15 %>
-      &nbsp; External: <%= text_field_tag 'settings[external_marker]', @settings['external_marker'], size: 15 %>
-      <p class="eitm-s-hint">Matched as a whole word in the project name or the nearest parent name, e.g. <code>Surventis (Internal)</code>.</p>
+
+    <div class="eitm-s-actions">
+      <button type="button" class="eitm-s-btn" id="eitm-open-projects">Configure projects</button>
+      <a href="<%= tracker_migration_path %>" class="eitm-s-btn eitm-s-btn-primary" id="eitm-migrate">Migrate &rarr;</a>
+      <span class="eitm-s-dirty" id="eitm-s-dirty">Project selection changed &mdash; click <strong>Apply</strong> at the bottom of this page to save it.</span>
+    </div>
+
+    <%# Values submitted with the settings form (kept in sync by the popup). The
+        blank entries keep the keys present so an empty selection is saved. %>
+    <div id="eitm-hidden-ids">
+      <%= hidden_field_tag 'settings[internal_project_ids][]', '', id: nil %>
+      <%= hidden_field_tag 'settings[external_project_ids][]', '', id: nil %>
+      <span id="eitm-hidden-internal">
+        <% eitm_int_ids.each do |id| %><%= hidden_field_tag 'settings[internal_project_ids][]', id, id: nil %><% end %>
+      </span>
+      <span id="eitm-hidden-external">
+        <% eitm_ext_ids.each do |id| %><%= hidden_field_tag 'settings[external_project_ids][]', id, id: nil %><% end %>
+      </span>
     </div>
 
     <div class="eitm-s-setting">
-      <label>Currently resolved projects (saved settings)</label>
+      <label>Projects used by the tool
+        <span class="eitm-s-mode <%= 'on' if eitm_access.explicit_mode? %>" id="eitm-s-mode">
+          <%= eitm_access.explicit_mode? ? 'configured projects' : 'automatic detection' %>
+        </span>
+      </label>
       <div class="eitm-s-cols">
-        <% [[:internal, 'Internal'], [:external, 'External']].each do |side, title| %>
-          <div>
-            <strong><%= title %> (<%= eitm_catalog[side].size %>)</strong>
-            <ul>
-              <% eitm_catalog[side].each do |e| %>
-                <li><%= e[:path] %> <span class="eitm-s-login">[<%= e[:customer] %>]</span></li>
-              <% end %>
-              <% if eitm_catalog[side].empty? %><li><em>none</em></li><% end %>
-            </ul>
-          </div>
-        <% end %>
+        <div>
+          <strong>Internal &mdash; left side (<span id="eitm-sum-internal-count"><%= eitm_catalog[:internal].size %></span>)</strong>
+          <ul id="eitm-sum-internal">
+            <% eitm_catalog[:internal].each do |e| %><li><%= e[:path] %> <span class="eitm-s-login">[<%= e[:customer] %>]</span></li><% end %>
+            <% if eitm_catalog[:internal].empty? %><li><em>none</em></li><% end %>
+          </ul>
+        </div>
+        <div>
+          <strong>External &mdash; right side (<span id="eitm-sum-external-count"><%= eitm_catalog[:external].size %></span>)</strong>
+          <ul id="eitm-sum-external">
+            <% eitm_catalog[:external].each do |e| %><li><%= e[:path] %> <span class="eitm-s-login">[<%= e[:customer] %>]</span></li><% end %>
+            <% if eitm_catalog[:external].empty? %><li><em>none</em></li><% end %>
+          </ul>
+        </div>
       </div>
     </div>
+
+    <details class="eitm-s-auto" <%= 'open' unless eitm_access.explicit_mode? %>>
+      <summary>Automatic detection (used only when no projects are configured)</summary>
+      <div class="eitm-s-setting" style="margin-top:8px;">
+        Internal word: <%= text_field_tag 'settings[internal_marker]', @settings['internal_marker'], size: 15 %>
+        &nbsp; External word: <%= text_field_tag 'settings[external_marker]', @settings['external_marker'], size: 15 %>
+        <p class="eitm-s-hint">Matched as a whole word in the project name or the nearest parent name, e.g. <code>Surventis (Internal)</code>.
+          Ignored as soon as at least one project is picked in <em>Configure projects</em>.</p>
+      </div>
+    </details>
   </div>
 </div>
 
+<%# ── Access ────────────────────────────────────────────────────────── %>
 <div class="eitm-s-box">
   <div class="eitm-s-head">Who can use the tool</div>
   <div class="eitm-s-body">
@@ -114,6 +202,50 @@
   </div>
 </div>
 
+<%# ── Configure projects popup ──────────────────────────────────────── %>
+<div class="eitm-m-overlay" id="eitm-modal" role="dialog" aria-modal="true" aria-labelledby="eitm-m-title">
+  <div class="eitm-m">
+    <div class="eitm-m-head">
+      <h3 id="eitm-m-title">Configure projects</h3>
+      <button type="button" class="eitm-m-close" data-eitm-cancel title="Close">&times;</button>
+    </div>
+    <div class="eitm-m-body">
+      <p class="eitm-s-hint" style="margin-top:0;">
+        Type part of a project name and pick it from the suggestions. Only
+        <strong><%= eitm_access.customer_keywords.join(' / ') %></strong> projects are suggested
+        (<%= eitm_eligible.size %> available). A project can be on one side only.
+      </p>
+      <div class="eitm-m-grid">
+        <% [['internal', 'Internal projects', 'left side of the tool'],
+            ['external', 'External projects', 'right side of the tool']].each do |side, title, sub| %>
+          <div class="eitm-m-col" data-side="<%= side %>">
+            <div class="eitm-m-col-head">
+              <%= title %> <span class="eitm-s-login">(<%= sub %>)</span>
+              <span class="eitm-m-count" data-count></span>
+            </div>
+            <div class="eitm-m-search">
+              <input type="text" autocomplete="off" data-search placeholder="Type to search projects...">
+              <div class="eitm-m-suggest" data-suggest></div>
+            </div>
+            <div class="eitm-m-selected" data-selected></div>
+            <div style="padding:0 12px 10px;">
+              <button type="button" class="eitm-m-link" data-clear>Remove all</button>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    </div>
+    <div class="eitm-m-foot">
+      <p class="eitm-s-hint">Click <strong>Done</strong>, then <strong>Apply</strong> at the bottom of the settings page to save.</p>
+      <button type="button" class="eitm-s-btn" data-eitm-cancel>Cancel</button>
+      <button type="button" class="eitm-s-btn eitm-s-btn-primary" id="eitm-m-done">Done</button>
+    </div>
+  </div>
+</div>
+
+<script type="application/json" id="eitm-projects-data"><%= raw json_escape(eitm_projects_js.to_json) %></script>
+<script type="application/json" id="eitm-selected-data"><%= raw json_escape({ internal: eitm_int_ids, external: eitm_ext_ids }.to_json) %></script>
+
 <script>
 function eitmFilterUsers() {
   var q = document.getElementById('eitm-s-filter').value.trim().toLowerCase();
@@ -126,4 +258,193 @@ function eitmUpdateCount() {
   document.getElementById('eitm-s-count').textContent = n + ' user(s) selected';
 }
 eitmUpdateCount();
+
+(function () {
+  var MAX_SUGGESTIONS = 15;
+  var projects = JSON.parse(document.getElementById('eitm-projects-data').textContent);
+  var byId = {};
+  projects.forEach(function (p) { byId[p.id] = p; });
+
+  var saved   = JSON.parse(document.getElementById('eitm-selected-data').textContent);
+  // "committed" = what the settings form will submit; "draft" = what the popup edits.
+  var committed = { internal: saved.internal.filter(function (id) { return byId[id]; }),
+                    external: saved.external.filter(function (id) { return byId[id]; }) };
+  var draft = null;
+  var modal = document.getElementById('eitm-modal');
+  var dirty = false;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function highlight(text, q) {
+    if (!q) return esc(text);
+    var i = text.toLowerCase().indexOf(q);
+    if (i === -1) return esc(text);
+    return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
+  }
+  function col(side) { return modal.querySelector('.eitm-m-col[data-side="' + side + '"]'); }
+  function other(side) { return side === 'internal' ? 'external' : 'internal'; }
+
+  // ── Selected lists ───────────────────────────────────────────────────
+  function renderSelected(side) {
+    var c = col(side), html = '';
+    draft[side].forEach(function (id) {
+      var p = byId[id];
+      html += '<div class="eitm-m-item"><div>' + esc(p.name) + '<small>' + esc(p.path) + '</small></div>' +
+              '<span class="eitm-m-tag">' + esc(p.customer) + '</span>' +
+              '<button type="button" title="Remove" data-remove="' + esc(id) + '">&times;</button></div>';
+    });
+    c.querySelector('[data-selected]').innerHTML = html || '<div class="eitm-m-empty">No project selected yet.</div>';
+    c.querySelector('[data-count]').textContent = draft[side].length + ' selected';
+  }
+
+  // ── Suggestions ──────────────────────────────────────────────────────
+  function suggestions(side, q) {
+    var taken = {};
+    draft.internal.concat(draft.external).forEach(function (id) { taken[id] = true; });
+    var list = projects.filter(function (p) {
+      return !taken[p.id] && (!q || p.name.toLowerCase().indexOf(q) !== -1 || p.path.toLowerCase().indexOf(q) !== -1);
+    });
+    // Name matches first, then path matches.
+    list.sort(function (a, b) {
+      var an = a.name.toLowerCase().indexOf(q), bn = b.name.toLowerCase().indexOf(q);
+      an = an === -1 ? 999 : an; bn = bn === -1 ? 999 : bn;
+      return an - bn || a.path.localeCompare(b.path);
+    });
+    return list;
+  }
+
+  function renderSuggest(side) {
+    var c = col(side);
+    var input = c.querySelector('[data-search]');
+    var box = c.querySelector('[data-suggest]');
+    var q = input.value.trim().toLowerCase();
+    var list = suggestions(side, q);
+    var html = '';
+    list.slice(0, MAX_SUGGESTIONS).forEach(function (p, i) {
+      html += '<div class="eitm-m-opt' + (i === 0 ? ' active' : '') + '" data-id="' + esc(p.id) + '">' +
+              highlight(p.name, q) + '<small>' + highlight(p.path, q) + ' &middot; ' + esc(p.customer) + '</small></div>';
+    });
+    if (!list.length) html = '<div class="eitm-m-none">No matching project' + (q ? ' for "' + esc(q) + '"' : '') + '.</div>';
+    else if (list.length > MAX_SUGGESTIONS) html += '<div class="eitm-m-none">' + (list.length - MAX_SUGGESTIONS) + ' more &mdash; keep typing to narrow down.</div>';
+    box.innerHTML = html;
+    box.classList.add('open');
+  }
+
+  function closeSuggest(side) { col(side).querySelector('[data-suggest]').classList.remove('open'); }
+
+  function add(side, id) {
+    if (!byId[id] || draft[side].indexOf(id) !== -1) return;
+    draft[other(side)] = draft[other(side)].filter(function (x) { return x !== id; });
+    draft[side].push(id);
+    renderSelected('internal');
+    renderSelected('external');
+    var input = col(side).querySelector('[data-search]');
+    input.value = '';
+    input.focus();
+    renderSuggest(side);
+  }
+
+  ['internal', 'external'].forEach(function (side) {
+    var c = col(side);
+    var input = c.querySelector('[data-search]');
+    var box = c.querySelector('[data-suggest]');
+
+    input.addEventListener('input', function () { renderSuggest(side); });
+    input.addEventListener('focus', function () { renderSuggest(side); });
+    input.addEventListener('blur', function () { setTimeout(function () { closeSuggest(side); }, 150); });
+    input.addEventListener('keydown', function (e) {
+      var opts = Array.prototype.slice.call(box.querySelectorAll('.eitm-m-opt'));
+      var cur = opts.findIndex(function (o) { return o.classList.contains('active'); });
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!box.classList.contains('open')) { renderSuggest(side); return; }
+        if (!opts.length) return;
+        if (cur !== -1) opts[cur].classList.remove('active');
+        cur = e.key === 'ArrowDown' ? Math.min(cur + 1, opts.length - 1) : Math.max(cur - 1, 0);
+        opts[cur].classList.add('active');
+        opts[cur].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') {
+        e.preventDefault(); // never submit the settings form from here
+        if (cur !== -1) add(side, opts[cur].getAttribute('data-id'));
+      } else if (e.key === 'Escape') {
+        if (box.classList.contains('open')) { e.stopPropagation(); closeSuggest(side); }
+      }
+    });
+    // mousedown fires before the input's blur closes the list
+    box.addEventListener('mousedown', function (e) {
+      var opt = e.target.closest('.eitm-m-opt');
+      if (!opt) return;
+      e.preventDefault();
+      add(side, opt.getAttribute('data-id'));
+    });
+    c.querySelector('[data-selected]').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-remove]');
+      if (!btn) return;
+      var id = btn.getAttribute('data-remove');
+      draft[side] = draft[side].filter(function (x) { return x !== id; });
+      renderSelected(side);
+    });
+    c.querySelector('[data-clear]').addEventListener('click', function () {
+      if (draft[side].length && !confirm('Remove all ' + side + ' projects?')) return;
+      draft[side] = [];
+      renderSelected(side);
+    });
+  });
+
+  // ── Open / close ─────────────────────────────────────────────────────
+  function open() {
+    draft = { internal: committed.internal.slice(), external: committed.external.slice() };
+    modal.querySelectorAll('[data-search]').forEach(function (i) { i.value = ''; });
+    renderSelected('internal');
+    renderSelected('external');
+    modal.classList.add('open');
+    setTimeout(function () { col('internal').querySelector('[data-search]').focus(); }, 30);
+  }
+  function close() { modal.classList.remove('open'); }
+
+  function same(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
+
+  function commit() {
+    if (!same(draft.internal, committed.internal) || !same(draft.external, committed.external)) dirty = true;
+    committed = { internal: draft.internal.slice(), external: draft.external.slice() };
+    ['internal', 'external'].forEach(function (side) {
+      document.getElementById('eitm-hidden-' + side).innerHTML = committed[side].map(function (id) {
+        return '<input type="hidden" name="settings[' + side + '_project_ids][]" value="' + esc(id) + '">';
+      }).join('');
+      var ul = document.getElementById('eitm-sum-' + side);
+      ul.innerHTML = committed[side].map(function (id) {
+        var p = byId[id];
+        return '<li>' + esc(p.path) + ' <span class="eitm-s-login">[' + esc(p.customer) + ']</span></li>';
+      }).join('') || '<li><em>none' + (committed.internal.length + committed.external.length ? '' : ' &mdash; automatic detection will be used') + '</em></li>';
+      document.getElementById('eitm-sum-' + side + '-count').textContent = committed[side].length;
+    });
+    var explicit = committed.internal.length + committed.external.length > 0;
+    var mode = document.getElementById('eitm-s-mode');
+    mode.textContent = explicit ? 'configured projects (not saved yet)' : 'automatic detection (not saved yet)';
+    mode.classList.toggle('on', explicit);
+    document.getElementById('eitm-s-dirty').style.display = dirty ? 'inline' : 'none';
+    close();
+  }
+
+  document.getElementById('eitm-open-projects').addEventListener('click', open);
+  document.getElementById('eitm-m-done').addEventListener('click', commit);
+  modal.querySelectorAll('[data-eitm-cancel]').forEach(function (b) { b.addEventListener('click', close); });
+  modal.addEventListener('mousedown', function (e) { if (e.target === modal) close(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && modal.classList.contains('open')) close();
+  });
+
+  document.getElementById('eitm-migrate').addEventListener('click', function (e) {
+    if (dirty && !confirm('The project selection is not saved yet. The tool will use the last saved projects.\n\n' +
+                          'Click Cancel, then Apply at the bottom of the page to save first.\n\nOpen the tool anyway?')) {
+      e.preventDefault();
+    }
+  });
+  // Saving the settings form clears the "not saved" warning.
+  var form = document.getElementById('eitm-open-projects').form;
+  if (form) form.addEventListener('submit', function () { dirty = false; });
+})();
 </script>

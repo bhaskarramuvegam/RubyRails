@@ -38,8 +38,13 @@
             <div class="eitm-list" id="eitm-list-<%= side %>">
               <% entries = @catalog[side] %>
               <% if entries.empty? %>
-                <p class="eitm-empty">No <%= side %> <%= ExternalInternalTrackerMigration::Access.customer_keywords.join(' / ') %> project found.
-                  Check the plugin configuration.</p>
+                <p class="eitm-empty">No <%= side %> <%= ExternalInternalTrackerMigration::Access.customer_keywords.join(' / ') %> project configured.
+                  <% if User.current.admin? %>
+                    Use <%= link_to 'Configure projects', plugin_settings_path(id: 'external_internal_tracker_migration') %>
+                    in the plugin configuration.
+                  <% else %>
+                    Ask an administrator to configure the projects.
+                  <% end %></p>
               <% end %>
               <% entries.group_by { |e| e[:customer] }.each do |customer, list| %>
                 <div class="eitm-group" data-customer="<%= customer %>">

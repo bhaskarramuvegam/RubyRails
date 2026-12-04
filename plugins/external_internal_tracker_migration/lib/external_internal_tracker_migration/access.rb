@@ -56,18 +56,26 @@ module ExternalInternalTrackerMigration
       /(?<![[:alnum:]])#{Regexp.escape(word)}(?![[:alnum:]])/i
     end
 
-    # Returns { internal: [entry, ...], external: [entry, ...] } where entry is
-    #   { id:, name:, identifier:, customer:, side:, path:, level: }
-    # Only active projects belonging to a configured customer and having an
-    # internal/external marker (on themselves or a parent) are returned.
-    def catalog
+    # Project IDs picked in "Configure projects" (plugin settings).
+    def configured_ids(side)
+      Array(settings["#{side}_project_ids"]).map(&:to_s).reject(&:blank?).map(&:to_i).uniq
+    end
+
+    # True when the admin picked the projects in the popup. Then only those
+    # projects are used; the marker words are only a fallback.
+    def explicit_mode?
+      configured_ids(:internal).any? || configured_ids(:external).any?
+    end
+
+    # Every active project of a configured customer (Surventis / BASF):
+    #   [{ id:, name:, identifier:, customer:, path:, level: }, ...]
+    # Also returns the project chains (self + parents) used by the marker mode.
+    def eligible_projects(with_chains = false)
       all      = Project.where(status: Project::STATUS_ACTIVE).order(:lft).to_a
       by_id    = Project.all.select(:id, :name, :parent_id).index_by(&:id)
       keywords = customer_keywords
-      int_re   = marker_regexp(internal_marker)
-      ext_re   = marker_regexp(external_marker)
 
-      result = { internal: [], external: [] }
+      list = []
       all.each do |project|
         chain = []
         node  = project
@@ -83,8 +91,48 @@ module ExternalInternalTrackerMigration
         end
         next unless customer
 
+        entry = {
+          id:         project.id,
+          name:       project.name,
+          identifier: project.identifier,
+          customer:   customer,
+          path:       chain.reverse.map(&:name).join(' » '),
+          level:      chain.size - 1
+        }
+        entry[:chain] = chain if with_chains
+        list << entry
+      end
+      list
+    end
+
+    # Returns { internal: [entry, ...], external: [entry, ...] } where entry is
+    #   { id:, name:, identifier:, customer:, side:, path:, level: }
+    # Only active projects of a configured customer are ever returned.
+    #   * Projects picked in "Configure projects" -> exactly those.
+    #   * Nothing picked -> automatic detection with the marker words.
+    def catalog
+      result = { internal: [], external: [] }
+
+      if explicit_mode?
+        int_ids  = configured_ids(:internal)
+        ext_ids  = configured_ids(:external) - int_ids
+        eligible = eligible_projects
+        eligible.each do |e|
+          side = if int_ids.include?(e[:id]) then :internal
+                 elsif ext_ids.include?(e[:id]) then :external
+                 end
+          next unless side
+
+          result[side] << e.merge(side: side.to_s, level: 0)
+        end
+        return result
+      end
+
+      int_re = marker_regexp(internal_marker)
+      ext_re = marker_regexp(external_marker)
+      eligible_projects(true).each do |e|
         side = nil
-        chain.each do |p|
+        e[:chain].each do |p|
           if p.name.to_s =~ int_re
             side = :internal
             break
@@ -95,15 +143,7 @@ module ExternalInternalTrackerMigration
         end
         next unless side
 
-        result[side] << {
-          id:         project.id,
-          name:       project.name,
-          identifier: project.identifier,
-          customer:   customer,
-          side:       side.to_s,
-          path:       chain.reverse.map(&:name).join(' » '),
-          level:      chain.size - 1
-        }
+        result[side] << e.except(:chain).merge(side: side.to_s)
       end
       result
     end

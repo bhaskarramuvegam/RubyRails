@@ -80,7 +80,9 @@ can also be opened and downloaded from **Tracker Migration → Previous runs / l
 | Enable Tracker Migration | Master on/off switch |
 | Log folder | Where run folders are written (must be writable by Redmine) |
 | Customers | Keywords; a project (or a parent) whose name contains one is in scope |
-| Internal / External marker | Word that marks the side, e.g. `Surventis (Internal)` |
+| **Configure projects** (button) | Popup with *Internal projects* (left) and *External projects* (right). Type part of a name and pick from the suggestions; only customer projects are suggested and a project can be on one side only. Click **Done**, then **Apply** to save |
+| **Migrate** (button) | Opens the tool with the saved projects |
+| Automatic detection | Used only when no project is configured: marker word such as `Internal` / `External` in the project or parent name |
 | Always allow administrators | Admins can use the tool |
 | Allowed users | Other users who can use it; they also need *Add issues* on the external project and *Manage issue relations* on the internal project |
 
