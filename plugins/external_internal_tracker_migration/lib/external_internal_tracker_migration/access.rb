@@ -182,9 +182,38 @@ module ExternalInternalTrackerMigration
 
     # ── Log folder ────────────────────────────────────────────────────────
 
+    def default_log_root
+      Rails.root.join('log', 'external_internal_tracker_migration').to_s
+    end
+
     def log_root
       dir = settings['log_dir'].to_s.strip
-      dir.present? ? dir : Rails.root.join('log', 'external_internal_tracker_migration').to_s
+      dir.present? ? dir : default_log_root
+    end
+
+    # nil when the Redmine process can create run folders in +dir+, otherwise
+    # a short reason. A folder that does not exist yet is fine when its
+    # nearest existing parent is writable (it is created on the first run).
+    def log_root_problem(dir = log_root)
+      path = File.expand_path(dir.to_s)
+      return "#{path} exists but is not a folder." if File.exist?(path) && !File.directory?(path)
+      return nil if File.directory?(path) && File.writable?(path) && File.executable?(path)
+      return "Redmine (user #{process_user}) cannot write to #{path}." if File.directory?(path)
+
+      parent = File.dirname(path)
+      parent = File.dirname(parent) until File.exist?(parent) || parent == File.dirname(parent)
+      return nil if File.directory?(parent) && File.writable?(parent)
+
+      "#{path} does not exist and Redmine (user #{process_user}) cannot create it in #{parent}."
+    rescue StandardError => e
+      "#{dir}: #{e.message}"
+    end
+
+    def process_user
+      require 'etc'
+      Etc.getpwuid(Process.uid).name
+    rescue StandardError
+      Process.uid.to_s
     end
   end
 end

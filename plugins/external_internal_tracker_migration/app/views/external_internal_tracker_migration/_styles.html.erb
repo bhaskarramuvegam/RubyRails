@@ -58,4 +58,37 @@
 .eitm-act-SKIPPED       { color:#777; }
 .eitm-act-FAILED        { color:#c0392b; font-weight:bold; }
 .eitm-act-WOULD-CREATE  { color:#1f5f99; font-weight:bold; }
+.eitm-progress     { height:18px; background:#eee; border-radius:9px; overflow:hidden; }
+.eitm-progress-bar { height:100%; background:#628db6; transition:width .3s; }
+.eitm-progress-text { margin:8px 0 4px; font-weight:bold; }
+.eitm-live-log     { max-height:260px; }
+.eitm-status       { display:inline-block; padding:3px 10px; border-radius:10px; font-weight:bold; font-size:12px; background:#eee; }
+.eitm-status-running  { background:#dbeafe; color:#1f5f99; }
+.eitm-status-finished { background:#dff0d8; color:#2d6a1e; }
+.eitm-status-stopped  { background:#fff3cd; color:#8a6100; }
+.eitm-status-aborted  { background:#f8d7da; color:#a12a2a; }
+.eitm-tabs         { margin-bottom:0; }
+.eitm-pane         { padding-top:14px; }
+.eitm-tab-dot      { display:none; width:8px; height:8px; border-radius:50%; background:#2f9e44; margin-left:4px; vertical-align:middle; }
+.eitm-tab-dot.on   { display:inline-block; animation:eitm-pulse 1.2s infinite; }
+@keyframes eitm-pulse { 0%,100% { opacity:1; } 50% { opacity:.25; } }
+.eitm-logs-bar     { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+.eitm-logs-bar select { max-width:100%; min-width:280px; }
+.eitm-file-tabs    { display:flex; gap:4px; align-items:flex-end; flex-wrap:wrap; border-bottom:1px solid #ccc; }
+.eitm-file-tab     { border:1px solid #ccc; border-bottom:none; background:#f3f3f3; padding:5px 12px; cursor:pointer;
+                     border-radius:4px 4px 0 0; font-family:monospace; font-size:12px; margin-bottom:-1px; }
+.eitm-file-tab.selected { background:#fff; font-weight:bold; border-bottom:1px solid #fff; }
+.eitm-file-tools   { margin-left:auto; display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding-bottom:4px; font-size:12px; }
+.eitm-file-tools input[type=text] { width:220px; padding:3px 7px; }
+.eitm-logtext      { border:1px solid #ccc; border-top:none; background:#1e1e1e; color:#d4d4d4; font-family:Consolas, Menlo, monospace;
+                     font-size:12px; line-height:1.5; padding:8px 10px; height:60vh; min-height:280px; overflow:auto;
+                     white-space:pre-wrap; word-break:break-word; }
+.eitm-logtext .eitm-l-err  { color:#ff6b6b; }
+.eitm-logtext .eitm-l-warn { color:#f4c95d; }
+.eitm-logtext .eitm-l-ok   { color:#7ee787; }
+.eitm-logtext .eitm-l-dry  { color:#79c0ff; }
+.eitm-logtext .eitm-l-skip { color:#8b949e; }
+.eitm-logtext .eitm-l-cfg  { color:#d2a8ff; }
+.eitm-logtext .eitm-l-note { color:#8b949e; font-style:italic; border-bottom:1px dashed #444; margin-bottom:6px; }
+.eitm-log-empty    { color:#8b949e; font-style:italic; }
 </style>

@@ -96,7 +96,18 @@ details.eitm-s-auto summary { cursor:pointer; font-weight:bold; font-size:13px; 
       <label for="eitm-s-log-dir">Log folder</label>
       <%= text_field_tag 'settings[log_dir]', @settings['log_dir'], id: 'eitm-s-log-dir', size: 70,
             placeholder: Rails.root.join('log', 'external_internal_tracker_migration').to_s %>
-      <p class="eitm-s-hint">Each run creates a time-stamped sub-folder here. Blank = <code>&lt;redmine&gt;/log/external_internal_tracker_migration</code>.</p>
+      <p class="eitm-s-hint">Each run creates a time-stamped sub-folder here. Blank = <code><%= eitm_access.default_log_root %></code> (recommended).</p>
+      <% eitm_log_problem = eitm_access.log_root_problem %>
+      <% if eitm_log_problem %>
+        <div class="flash error" style="margin-top:6px;">
+          <strong>Runs cannot start:</strong> <%= eitm_log_problem %><br>
+          Either clear this field to use the default folder, or on the server run:
+          <code>mkdir -p <%= eitm_access.log_root %> &amp;&amp; chown -R <%= eitm_access.process_user %> <%= eitm_access.log_root %></code>
+        </div>
+      <% end %>
+      <% if eitm_access.log_root.start_with?(Rails.root.join('plugins').to_s) %>
+        <p class="eitm-s-hint" style="color:#b45309;">This folder is inside the plugins directory: its logs are lost when the plugin folder is replaced on the next deployment.</p>
+      <% end %>
     </div>
   </div>
 </div>

@@ -1,5 +1,11 @@
 <% html_title "Tracker Migration #{@run_id}" %>
 <%= render partial: 'external_internal_tracker_migration/styles' %>
+<%
+  running  = @state && @state['status'] == 'running'
+  dry      = @state && @state['options'].is_a?(Hash) && @state['options']['dry_run']
+  status   = @state ? @state['status'].to_s : 'finished'
+  status_label = { 'running' => 'Running', 'finished' => 'Finished', 'stopped' => 'Stopped', 'aborted' => 'Aborted (error)' }[status] || status
+%>
 
 <div class="contextual">
   <%= link_to 'All runs', tracker_migration_logs_path, class: 'icon icon-history' %>
@@ -8,57 +14,178 @@
 
 <h2>Tracker Migration run <%= @run_id %></h2>
 
-<% counts = @counts %>
-<div class="eitm-stats">
-  <% [['CREATED', 'Created'], ['WOULD CREATE', 'Would create (dry run)'], ['SKIPPED', 'Skipped (already related)'], ['FAILED', 'Failed']].each do |key, label| %>
-    <% next if key == 'WOULD CREATE' && counts[key] == 0 %>
-    <div class="eitm-stat"><b class="eitm-act-<%= key.tr(' ', '-') %>"><%= counts[key] %></b><span><%= label %></span></div>
-  <% end %>
-</div>
-
 <p>
-  <strong>Log files:</strong>
-  <% @files.each do |f| %>
-    <%= link_to f, tracker_migration_log_file_path(run_id: @run_id, file: f), class: 'icon icon-save' %>
+  <span class="eitm-status eitm-status-<%= status %>" id="eitm-status"><%= status_label %></span>
+  <% if @state %>
+    <span class="eitm-badge"><%= dry ? 'DRY RUN — nothing is created' : 'LIVE RUN' %></span>
   <% end %>
 </p>
 
-<% if @summary %>
-  <h3>Summary</h3>
-  <pre class="eitm-pre"><%= @summary %></pre>
-<% end %>
+<%# ── Live progress (while running) ──────────────────────────────────── %>
+<div class="eitm-box" id="eitm-progress-box" style="<%= 'display:none;' unless running %>">
+  <div class="eitm-box-head">Progress</div>
+  <div class="eitm-box-body">
+    <div class="eitm-progress"><div class="eitm-progress-bar" id="eitm-bar" style="width:0%"></div></div>
+    <p class="eitm-progress-text" id="eitm-progress-text">Starting&hellip;</p>
+    <div class="eitm-stats">
+      <div class="eitm-stat"><b class="eitm-act-CREATED" id="eitm-c-created">0</b><span>Created</span></div>
+      <div class="eitm-stat"><b class="eitm-act-WOULD-CREATE" id="eitm-c-would">0</b><span>Would create (dry run)</span></div>
+      <div class="eitm-stat"><b class="eitm-act-SKIPPED" id="eitm-c-skipped">0</b><span>Skipped (already related)</span></div>
+      <div class="eitm-stat"><b class="eitm-act-FAILED" id="eitm-c-failed">0</b><span>Failed</span></div>
+    </div>
+    <div class="eitm-subhead">Latest log lines</div>
+    <pre class="eitm-pre eitm-live-log" id="eitm-live-log"><%= @log_tail.join("\n") %></pre>
+    <p>
+      <button type="button" id="eitm-stop" class="eitm-small" style="padding:5px 12px;">Stop run</button>
+      <span class="eitm-hint-inline">Keep this page open while the run is in progress. If you close it, open the run again to continue.</span>
+    </p>
+  </div>
+</div>
 
-<% if @errors.present? %>
-  <h3>Errors</h3>
-  <pre class="eitm-pre"><%= @errors %></pre>
-<% end %>
+<div id="eitm-final" style="<%= 'display:none;' if running %>">
+  <div class="eitm-stats">
+    <% [['CREATED', 'Created'], ['WOULD CREATE', 'Would create (dry run)'], ['SKIPPED', 'Skipped (already related)'], ['FAILED', 'Failed']].each do |key, label| %>
+      <% next if key == 'WOULD CREATE' && @counts[key] == 0 %>
+      <div class="eitm-stat"><b class="eitm-act-<%= key.tr(' ', '-') %>"><%= @counts[key] %></b><span><%= label %></span></div>
+    <% end %>
+  </div>
 
-<h3>Results</h3>
-<% if @rows.empty? %>
-  <p class="nodata"><%= l(:label_no_data) %></p>
-<% else %>
-  <% if @row_count > @rows.size %>
-    <p class="eitm-hint">Showing the first <%= @rows.size %> of <%= @row_count %> rows &mdash; download results.csv for all.</p>
-  <% end %>
-  <table class="list">
-    <thead>
-      <tr><th>Internal task</th><th>Subject</th><th>Tracker</th><th>Action</th><th>External task</th><th>Message</th></tr>
-    </thead>
-    <tbody>
-      <% @rows.each do |r| %>
-        <tr>
-          <td><%= link_to "##{r['Internal task']}", issue_path(r['Internal task']) %></td>
-          <td><%= r['Internal subject'] %></td>
-          <td><%= r['Internal tracker'] %></td>
-          <td class="eitm-act-<%= r['Action'].to_s.tr(' ', '-') %>"><%= r['Action'] %></td>
-          <td>
-            <% r['External task'].to_s.split(' ').each do |id| %>
-              <%= link_to "##{id}", issue_path(id) %>
-            <% end %>
-          </td>
-          <td><%= r['Message'] %></td>
-        </tr>
+  <% if !running && @counts['CREATED'] == 0 && @counts['WOULD CREATE'] == 0 %>
+    <div class="flash warning">
+      No external task was <%= dry ? 'found to create' : 'created' %>.
+      <% if @row_count == 0 %>
+        No internal task was checked &mdash; the selected project / trackers / status filter matched no task (see the log below).
+      <% elsif @counts['FAILED'] > 0 %>
+        <%= @counts['FAILED'] %> task(s) failed &mdash; the reason is in the <em>Message</em> column and in error.log.
+      <% else %>
+        All checked tasks already have a related external task.
       <% end %>
-    </tbody>
-  </table>
+    </div>
+  <% end %>
+
+  <p>
+    <strong>Log files:</strong>
+    <% @files.each do |f| %>
+      <%= link_to f, tracker_migration_log_file_path(run_id: @run_id, file: f), class: 'icon icon-save' %>
+    <% end %>
+  </p>
+
+  <% if @summary %>
+    <h3>Summary</h3>
+    <pre class="eitm-pre"><%= @summary %></pre>
+  <% elsif @log_tail.any? %>
+    <h3>Log</h3>
+    <pre class="eitm-pre"><%= @log_tail.join("\n") %></pre>
+  <% end %>
+
+  <% if @errors.present? %>
+    <h3>Errors</h3>
+    <pre class="eitm-pre"><%= @errors %></pre>
+  <% end %>
+
+  <h3>Results</h3>
+  <% if @rows.empty? %>
+    <p class="nodata"><%= l(:label_no_data) %></p>
+  <% else %>
+    <% if @row_count > @rows.size %>
+      <p class="eitm-hint">Showing the first <%= @rows.size %> of <%= @row_count %> rows &mdash; download results.csv for all.</p>
+    <% end %>
+    <table class="list">
+      <thead>
+        <tr><th>Internal task</th><th>Subject</th><th>Tracker</th><th>Action</th><th>External task</th><th>Message</th></tr>
+      </thead>
+      <tbody>
+        <% @rows.each do |r| %>
+          <tr>
+            <td><%= link_to "##{r['Internal task']}", issue_path(r['Internal task']) %></td>
+            <td><%= r['Internal subject'] %></td>
+            <td><%= r['Internal tracker'] %></td>
+            <td class="eitm-act-<%= r['Action'].to_s.tr(' ', '-') %>"><%= r['Action'] %></td>
+            <td>
+              <% r['External task'].to_s.split(' ').each do |id| %>
+                <%= link_to "##{id}", issue_path(id) %>
+              <% end %>
+            </td>
+            <td><%= r['Message'] %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  <% end %>
+</div>
+
+<% if running %>
+<%= javascript_tag do %>
+(function () {
+  var stepUrl = <%= raw tracker_migration_step_path(run_id: @run_id).to_json %>;
+  var stopUrl = <%= raw tracker_migration_stop_path(run_id: @run_id).to_json %>;
+  var tokenTag = document.querySelector('meta[name="csrf-token"]');
+  var token = tokenTag ? tokenTag.getAttribute('content') : '';
+  var stopping = false, errors = 0;
+
+  function $(id) { return document.getElementById(id); }
+
+  function post(url) {
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json', 'X-CSRF-Token': token, 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var json = null;
+        try { json = JSON.parse(text); } catch (e) { /* HTML error page */ }
+        if (!json) throw new Error('HTTP ' + res.status + ' (the server did not return JSON; check production.log)');
+        if (!res.ok && json.status !== 'busy') throw new Error(json.message || ('HTTP ' + res.status));
+        return json;
+      });
+    });
+  }
+
+  function show(d) {
+    var c = d.counts || {};
+    var pct = d.total > 0 ? Math.min(100, Math.round(d.processed * 100 / d.total)) : 100;
+    $('eitm-bar').style.width = pct + '%';
+    $('eitm-progress-text').textContent = 'Checked ' + d.processed + ' of ' + d.total + ' internal task(s) (' + pct + '%)';
+    $('eitm-c-created').textContent = c.created || 0;
+    $('eitm-c-would').textContent   = c.would_create || 0;
+    $('eitm-c-skipped').textContent = c.skipped || 0;
+    $('eitm-c-failed').textContent  = c.failed || 0;
+    if (d.lines) {
+      var log = $('eitm-live-log');
+      log.textContent = d.lines.join('\n');
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
+  function done(d) {
+    $('eitm-status').textContent = d.status === 'stopped' ? 'Stopped' : (d.status === 'aborted' ? 'Aborted (error)' : 'Finished');
+    $('eitm-progress-text').textContent += ' — loading results…';
+    setTimeout(function () { window.location.reload(); }, 800);
+  }
+
+  function step() {
+    if (stopping) return;
+    post(stepUrl).then(function (d) {
+      errors = 0;
+      if (d.status === 'busy') { setTimeout(step, 1500); return; }
+      show(d);
+      if (d.status === 'running') { setTimeout(step, 50); } else { done(d); }
+    }).catch(function (e) {
+      errors += 1;
+      $('eitm-progress-text').textContent = 'Error: ' + e.message + (errors < 3 ? ' — retrying…' : '');
+      if (errors < 3) { setTimeout(step, 3000); }
+      else { $('eitm-progress-text').textContent = 'Stopped after repeated errors: ' + e.message + '. Reload the page to continue.'; }
+    });
+  }
+
+  $('eitm-stop').addEventListener('click', function () {
+    if (!confirm('Stop the run? Tasks already created stay; you can start a new run later to continue.')) return;
+    stopping = true;
+    $('eitm-stop').disabled = true;
+    post(stopUrl).then(done).catch(function (e) { alert('Could not stop: ' + e.message); });
+  });
+
+  step();
+})();
+<% end %>
 <% end %>

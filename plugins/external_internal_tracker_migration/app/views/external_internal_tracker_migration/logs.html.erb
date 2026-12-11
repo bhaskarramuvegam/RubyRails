@@ -12,14 +12,16 @@
   <p class="nodata"><%= l(:label_no_data) %></p>
 <% else %>
   <table class="list">
-    <thead><tr><th>Run (folder)</th><th>Time</th><th>Mode</th><th>Files</th></tr></thead>
+    <thead><tr><th>Run (folder)</th><th>Time</th><th>Mode</th><th>Status</th><th>Files</th></tr></thead>
     <tbody>
       <% @runs.each do |r| %>
         <% summary = (File.read(File.join(r[:dir], 'summary.txt'), encoding: 'UTF-8') rescue '') %>
         <tr>
           <td><%= link_to r[:run_id], tracker_migration_log_path(run_id: r[:run_id]) %></td>
           <td><%= format_time(r[:time]) %></td>
-          <td><%= summary[/^Mode\s*:\s*(.+)$/, 1] || 'in progress / unknown' %></td>
+          <td><%= r[:state] ? (r[:state]['options'].to_h['dry_run'] ? 'DRY RUN' : 'LIVE') : (summary[/^Mode\s*:\s*(.+)$/, 1] || '-') %></td>
+          <td><% if r[:state] %><span class="eitm-status eitm-status-<%= r[:state]['status'] %>"><%= r[:state]['status'] %></span>
+                <%= "#{r[:state]['processed']}/#{r[:state]['total']}" %><% end %></td>
           <td>
             <% ExternalInternalTrackerMigration::RunLogger::FILES.each do |f| %>
               <% if File.exist?(File.join(r[:dir], f)) %>

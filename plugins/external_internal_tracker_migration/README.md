@@ -91,8 +91,17 @@ external, so you can check the naming before a run.
 
 ## Notes
 
-* The run is done in the web request. For very large projects use
-  *Create at most N tasks* and run again: already-related tasks are skipped, so
-  each run continues where the previous one stopped.
+* The tool page has two tabs: **Migration** (the form) and **Logs**. After
+  **Run** the page switches to **Logs** and processes the tasks in batches of 20
+  (one short request each). The Logs tab shows the progress bar, live counters
+  and the log text as it is written (`info.log`, `error.log`, `summary.txt`,
+  coloured by level, with a line filter, auto-scroll and download links). The
+  *Run* list in the Logs tab opens any earlier run.
+* Keep the page open while a run is in progress; if it is closed, select the
+  run again in the Logs tab and click **Continue run**. **Stop run** ends it
+  early (tasks already created stay). Progress is kept in `state.json` in the
+  run folder.
+* *Create at most N tasks* limits one run; run again to continue, because
+  already-related tasks are skipped.
 * E-mail notifications are off unless *Send e-mail notifications* is ticked.
 * The parent task is not copied.

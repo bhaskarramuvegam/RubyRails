@@ -14,6 +14,18 @@
   Only <strong><%= ExternalInternalTrackerMigration::Access.customer_keywords.join(' / ') %></strong> projects are listed.
 </p>
 
+<% if @log_problem %>
+  <div class="flash error">
+    <strong>Runs cannot start &mdash; the log folder is not writable.</strong> <%= @log_problem %>
+    <% if User.current.admin? %>
+      Fix it in <%= link_to 'the plugin configuration', plugin_settings_path(id: 'external_internal_tracker_migration') %>
+      (clear <em>Log folder</em> to use the default) or give the Redmine user write access on the server.
+    <% else %>
+      Ask an administrator to fix the log folder in the plugin configuration.
+    <% end %>
+  </div>
+<% end %>
+
 <% unless @cross_project %>
   <div class="flash warning">
     Cross-project task relations are <strong>disabled</strong>
@@ -21,6 +33,15 @@
     Dry runs work, but a live run is blocked until it is enabled.
   </div>
 <% end %>
+
+<div class="tabs eitm-tabs">
+  <ul>
+    <li><a href="#migration" id="eitm-tab-migrate" class="selected" data-pane="migrate">Migration</a></li>
+    <li><a href="#logs" id="eitm-tab-logs" data-pane="logs">Logs <span class="eitm-tab-dot" id="eitm-tab-dot"></span></a></li>
+  </ul>
+</div>
+
+<div class="eitm-pane" id="eitm-pane-migrate">
 
 <%= form_tag tracker_migration_run_path, id: 'eitm-form' do %>
   <%= hidden_field_tag :internal_id, '', id: 'eitm-internal-id' %>
@@ -174,7 +195,7 @@
             <span class="eitm-hint-inline">tasks in this run (run again to continue; linked tasks are skipped)</span>
           </div>
           <p id="eitm-run-summary" class="eitm-run-summary"></p>
-          <%= submit_tag 'Run migration', id: 'eitm-submit', class: 'button-positive' %>
+          <%= submit_tag 'Run migration', id: 'eitm-submit', class: 'button-positive', data: { disable_with: false } %>
           <p class="eitm-hint">
             Every run writes its own time-stamped log folder in
             <code><%= ExternalInternalTrackerMigration::Access.log_root %></code>.
@@ -185,15 +206,55 @@
   </div>
 <% end %>
 
-<% if @recent_runs.any? %>
-  <h3>Recent runs</h3>
-  <ul class="eitm-recent">
-    <% @recent_runs.each do |r| %>
-      <li><%= link_to r[:run_id], tracker_migration_log_path(run_id: r[:run_id]) %>
-        <span class="eitm-ident"><%= format_time(r[:time]) %></span></li>
-    <% end %>
-  </ul>
-<% end %>
+</div><%# /eitm-pane-migrate %>
+
+<%# ── Logs tab ──────────────────────────────────────────────────────── %>
+<div class="eitm-pane" id="eitm-pane-logs" style="display:none;">
+  <div class="eitm-logs-bar">
+    <label for="eitm-run-select"><strong>Run:</strong></label>
+    <select id="eitm-run-select">
+      <% if @recent_runs.empty? %>
+        <option value="">(no run yet)</option>
+      <% end %>
+      <% @recent_runs.each do |r| %>
+        <% st = r[:state] ? r[:state]['status'] : 'finished' %>
+        <option value="<%= r[:run_id] %>" data-status="<%= st %>"><%= r[:run_id] %> &mdash; <%= st %></option>
+      <% end %>
+    </select>
+    <span class="eitm-status" id="eitm-l-status"></span>
+    <span class="eitm-badge" id="eitm-l-mode"></span>
+    <a href="#" id="eitm-l-open" class="icon icon-zoom-in" target="_blank">Open run page</a>
+    <%= link_to 'All runs', tracker_migration_logs_path, class: 'icon icon-history' %>
+  </div>
+
+  <div id="eitm-l-progress" class="eitm-box" style="display:none;">
+    <div class="eitm-box-body">
+      <div class="eitm-progress"><div class="eitm-progress-bar" id="eitm-l-bar" style="width:0%"></div></div>
+      <p class="eitm-progress-text" id="eitm-l-text"></p>
+      <div class="eitm-stats">
+        <div class="eitm-stat"><b class="eitm-act-CREATED" id="eitm-l-created">0</b><span>Created</span></div>
+        <div class="eitm-stat"><b class="eitm-act-WOULD-CREATE" id="eitm-l-would">0</b><span>Would create (dry run)</span></div>
+        <div class="eitm-stat"><b class="eitm-act-SKIPPED" id="eitm-l-skipped">0</b><span>Skipped (already related)</span></div>
+        <div class="eitm-stat"><b class="eitm-act-FAILED" id="eitm-l-failed">0</b><span>Failed</span></div>
+      </div>
+      <button type="button" id="eitm-l-stop" class="eitm-small" style="padding:5px 12px;display:none;">Stop run</button>
+      <button type="button" id="eitm-l-resume" class="eitm-small" style="padding:5px 12px;display:none;">Continue run</button>
+    </div>
+  </div>
+
+  <div class="eitm-file-tabs">
+    <button type="button" class="eitm-file-tab selected" data-file="info.log">info.log</button>
+    <button type="button" class="eitm-file-tab" data-file="error.log">error.log</button>
+    <button type="button" class="eitm-file-tab" data-file="summary.txt">summary.txt</button>
+    <span class="eitm-file-tools">
+      <label><input type="checkbox" id="eitm-l-follow" checked> Auto-scroll</label>
+      <input type="text" id="eitm-l-filter" placeholder="Filter lines (e.g. FAIL, #1234)...">
+      <a href="#" id="eitm-l-download" class="icon icon-save">Download</a>
+      <a href="#" id="eitm-l-csv" class="icon icon-save">results.csv</a>
+    </span>
+  </div>
+  <div class="eitm-logtext" id="eitm-l-log"><span class="eitm-log-empty">Select a run, or start one in the Migration tab.</span></div>
+</div>
 
 <%= javascript_tag do %>
 (function () {
@@ -428,20 +489,333 @@
   }
 
   form.addEventListener('submit', function (e) {
+    e.preventDefault();
     if (!$('eitm-internal-id').value || !$('eitm-external-id').value) {
-      e.preventDefault(); alert('Select one internal and one external project.'); return;
+      alert('Select one internal and one external project.'); return;
     }
     if (!all('input[name="tracker_ids[]"]:checked').length) {
-      e.preventDefault(); alert('Select at least one internal tracker.'); return;
+      alert('Select at least one internal tracker.'); return;
+    }
+    if (window.EITMLogs && window.EITMLogs.busy()) {
+      alert('A run is still in progress in the Logs tab. Wait for it to finish or stop it first.'); return;
     }
     if ($('eitm-mode-live').checked) {
       var msg = 'LIVE RUN\n\n' + $('eitm-run-summary').textContent + '\n\nThis creates tasks and relations. Continue?';
-      if (!confirm(msg)) { e.preventDefault(); return; }
+      if (!confirm(msg)) return;
     }
-    $('eitm-submit').disabled = true;
-    $('eitm-submit').value = 'Running... please wait';
+    var btn = $('eitm-submit'), label = btn.value;
+    btn.disabled = true;
+    btn.value = 'Starting...';
+    var data = new FormData(form);
+    data.append('ajax', '1');
+    fetch(form.action, { method: 'POST', body: data, credentials: 'same-origin',
+                         headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (res) {
+        return res.text().then(function (t) {
+          var j = null; try { j = JSON.parse(t); } catch (x) { /* HTML error page */ }
+          if (!j) throw new Error('HTTP ' + res.status + ' - the server did not answer JSON (see production.log)');
+          if (!res.ok || j.error) throw new Error(j.error || ('HTTP ' + res.status));
+          return j;
+        });
+      })
+      .then(function (j) {
+        btn.disabled = false; btn.value = label;
+        window.EITMLogs.startRun(j);
+      })
+      .catch(function (err) {
+        btn.disabled = false; btn.value = label;
+        alert('Could not start the run:\n' + err.message);
+      });
   });
 
   updatePair();
+})();
+<% end %>
+
+<%# ── Logs tab: live log text + progress, drives the steps of a run ──── %>
+<%= javascript_tag do %>
+(function () {
+  var LOGS_BASE  = <%= raw tracker_migration_logs_path.to_json %>;
+  var POLL_MS    = 3000;   // refresh of a run that another page is processing
+  var MAX_LINES  = 20000;  // lines kept in the page (the file itself is complete)
+  var tokenTag   = document.querySelector('meta[name="csrf-token"]');
+  var token      = tokenTag ? tokenTag.getAttribute('content') : '';
+  var cur        = null;   // { id, file, offset, text, status, driving, stopping, timer, seq }
+  var seq        = 0;
+
+  function $(id) { return document.getElementById(id); }
+  function all(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function runUrl(id, tail) { return LOGS_BASE + '/' + encodeURIComponent(id) + (tail ? '/' + tail : ''); }
+
+  // ── Tabs ─────────────────────────────────────────────────────────────
+  function showPane(name) {
+    all('.eitm-tabs a[data-pane]').forEach(function (a) {
+      a.classList.toggle('selected', a.getAttribute('data-pane') === name);
+    });
+    $('eitm-pane-migrate').style.display = name === 'migrate' ? '' : 'none';
+    $('eitm-pane-logs').style.display    = name === 'logs' ? '' : 'none';
+    if (history.replaceState) history.replaceState(null, '', name === 'logs' ? '#logs' : '#migration');
+  }
+  all('.eitm-tabs a[data-pane]').forEach(function (a) {
+    a.addEventListener('click', function (e) { e.preventDefault(); showPane(a.getAttribute('data-pane')); });
+  });
+
+  // ── HTTP ─────────────────────────────────────────────────────────────
+  function request(method, url) {
+    return fetch(url, {
+      method: method, credentials: 'same-origin',
+      headers: { 'Accept': 'application/json', 'X-CSRF-Token': token, 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (res) {
+      return res.text().then(function (t) {
+        var j = null; try { j = JSON.parse(t); } catch (x) { /* HTML error page */ }
+        if (!j) throw new Error('HTTP ' + res.status + ' - the server did not answer JSON (see production.log)');
+        if (!res.ok && j.status !== 'busy') throw new Error(j.message || j.error || ('HTTP ' + res.status));
+        return j;
+      });
+    });
+  }
+
+  // ── Rendering ────────────────────────────────────────────────────────
+  function lineClass(l) {
+    if (l.indexOf('[ERROR]') !== -1) return 'eitm-l-err';
+    if (l.indexOf('[WARN]') !== -1)  return 'eitm-l-warn';
+    if (/\] CREATE /.test(l))        return 'eitm-l-ok';
+    if (/\] DRY-RUN /.test(l))       return 'eitm-l-dry';
+    if (/\] SKIP /.test(l))          return 'eitm-l-skip';
+    if (/\] CONFIG /.test(l))        return 'eitm-l-cfg';
+    return '';
+  }
+  function linesHtml(lines) {
+    return lines.map(function (l) {
+      var c = lineClass(l);
+      return '<div' + (c ? ' class="' + c + '"' : '') + '>' + (esc(l) || '&nbsp;') + '</div>';
+    }).join('');
+  }
+  function filterText() { return $('eitm-l-filter').value.trim().toLowerCase(); }
+
+  function renderAll() {
+    var box = $('eitm-l-log');
+    var lines = cur.text ? cur.text.replace(/\n$/, '').split('\n') : [];
+    var q = filterText();
+    if (q) lines = lines.filter(function (l) { return l.toLowerCase().indexOf(q) !== -1; });
+    var html = cur.truncated ? '<div class="eitm-l-note">Earlier lines omitted &mdash; use Download for the full file.</div>' : '';
+    if (!lines.length) {
+      html += '<span class="eitm-log-empty">' + (cur.missing ? esc(cur.file) + ' has not been written (yet).' :
+              (q ? 'No line matches the filter.' : 'Empty.')) + '</span>';
+    } else {
+      html += linesHtml(lines);
+    }
+    box.innerHTML = html;
+    follow();
+  }
+
+  function appendText(chunk) {
+    if (!chunk) return;
+    var hadText = !!cur.text;
+    cur.text += chunk;
+    var lines = cur.text.split('\n');
+    if (lines.length > MAX_LINES) {           // keep the page light
+      cur.text = lines.slice(lines.length - MAX_LINES).join('\n');
+      cur.truncated = true;
+      renderAll();
+      return;
+    }
+    if (!hadText || filterText()) { renderAll(); return; }
+    var newLines = chunk.replace(/\n$/, '').split('\n');
+    $('eitm-l-log').insertAdjacentHTML('beforeend', linesHtml(newLines));
+    follow();
+  }
+
+  function follow() {
+    if (!$('eitm-l-follow').checked) return;
+    var box = $('eitm-l-log');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  var STATUS_LABEL = { running: 'Running', finished: 'Finished', stopped: 'Stopped', aborted: 'Aborted (error)' };
+
+  function showState(d) {
+    if (!cur) return;
+    d = cur.last = Object.assign({}, cur.last || {}, d || {});   // keep the last known numbers
+    cur.status = d.status || cur.status;
+    var c = d.counts || {};
+    var running = cur.status === 'running';
+    $('eitm-l-status').textContent = STATUS_LABEL[cur.status] || cur.status || '';
+    $('eitm-l-status').className = 'eitm-status eitm-status-' + cur.status;
+    if (d.dry_run !== undefined) $('eitm-l-mode').textContent = d.dry_run ? 'DRY RUN' : 'LIVE RUN';
+    $('eitm-l-progress').style.display = '';
+    var pct = d.total > 0 ? Math.min(100, Math.round(d.processed * 100 / d.total)) : (running ? 0 : 100);
+    $('eitm-l-bar').style.width = pct + '%';
+    $('eitm-l-text').textContent = 'Checked ' + (d.processed || 0) + ' of ' + (d.total || 0) +
+      ' internal task(s) (' + pct + '%)' + (running ? (cur.driving ? ' - processing...' : ' - waiting') : '');
+    $('eitm-l-created').textContent = c.created || 0;
+    $('eitm-l-would').textContent   = c.would_create || 0;
+    $('eitm-l-skipped').textContent = c.skipped || 0;
+    $('eitm-l-failed').textContent  = c.failed || 0;
+    $('eitm-l-stop').style.display   = running ? '' : 'none';
+    $('eitm-l-resume').style.display = running && !cur.driving ? '' : 'none';
+    $('eitm-tab-dot').className = 'eitm-tab-dot' + (running ? ' on' : '');
+    var opt = $('eitm-run-select').querySelector('option[value="' + cur.id + '"]');
+    if (opt) { opt.textContent = cur.id + ' \u2014 ' + cur.status; opt.setAttribute('data-status', cur.status); }
+  }
+
+  // ── Loading a run / a file ───────────────────────────────────────────
+  function fetchText() {
+    var mine = cur, mySeq = cur.seq;
+    return request('GET', runUrl(mine.id, 'text/' + mine.file) + '?offset=' + mine.offset).then(function (d) {
+      if (cur !== mine || mine.seq !== mySeq) return d;     // run or file changed meanwhile
+      if (d.offset < mine.offset || (mine.offset === 0 && d.truncated)) { mine.text = ''; }
+      mine.missing = !!d.missing;
+      mine.truncated = mine.truncated || !!d.truncated;
+      var first = mine.offset === 0;
+      mine.offset = d.offset;
+      if (first) { mine.text = d.content || ''; renderAll(); } else { appendText(d.content); }
+      showState(d);
+      return d;
+    });
+  }
+
+  function load(id, drive) {
+    if (cur) { cur.stopping = true; clearTimeout(cur.timer); }
+    if (!id) return;
+    cur = { id: id, file: currentFile(), offset: 0, text: '', status: null, driving: false,
+            stopping: false, timer: null, seq: ++seq, truncated: false, missing: false };
+    $('eitm-l-log').innerHTML = '<span class="eitm-log-empty">Loading&hellip;</span>';
+    $('eitm-l-open').href = runUrl(id);
+    $('eitm-l-csv').href = runUrl(id, 'results.csv');
+    updateDownload();
+    $('eitm-run-select').value = id;
+    var mine = cur;
+    fetchText().then(function (d) {
+      if (cur !== mine) return;
+      if (d.status === 'running') { drive ? driveRun() : poll(); }
+    }).catch(function (e) {
+      if (cur === mine) $('eitm-l-log').innerHTML = '<span class="eitm-log-empty">Could not load the log: ' + esc(e.message) + '</span>';
+    });
+  }
+
+  // Another page (or nobody) is processing this run: just refresh.
+  function poll() {
+    var mine = cur;
+    mine.timer = setTimeout(function () {
+      if (cur !== mine || mine.driving || mine.stopping) return;
+      fetchText().then(function (d) { if (cur === mine && d.status === 'running' && !mine.driving) poll(); })
+                 .catch(function () { if (cur === mine) poll(); });
+    }, POLL_MS);
+  }
+
+  // This page processes the run: one step request after the other.
+  function driveRun() {
+    var mine = cur, errors = 0;
+    mine.driving = true;
+    clearTimeout(mine.timer);
+    function next() {
+      if (cur !== mine || mine.stopping) { mine.driving = false; return; }
+      request('POST', runUrl(mine.id, 'step')).then(function (d) {
+        errors = 0;
+        if (cur !== mine) return;
+        if (d.status === 'busy') { mine.timer = setTimeout(next, 1500); return; }
+        return fetchText().then(function () {
+          showState(d);
+          if (d.status === 'running') { mine.timer = setTimeout(next, 50); }
+          else { mine.driving = false; showState(d); finished(mine); }
+        });
+      }).catch(function (e) {
+        errors += 1;
+        if (cur !== mine) return;
+        $('eitm-l-text').textContent = 'Error: ' + e.message + (errors < 3 ? ' - retrying...' : '');
+        if (errors < 3) { mine.timer = setTimeout(next, 3000); }
+        else { mine.driving = false; showState({});
+               $('eitm-l-text').textContent = 'Stopped after repeated errors: ' + e.message + '. Click "Continue run" to retry.'; }
+      });
+    }
+    showState({ status: 'running' });
+    fetchText().then(next, next);
+  }
+
+  function finished(run) {
+    if (cur !== run) return;
+    // Re-read the whole current file once so nothing written at the end is missed.
+    run.offset = 0; run.text = ''; run.seq = ++seq;
+    fetchText().catch(function () {});
+  }
+
+  // ── Controls ─────────────────────────────────────────────────────────
+  function currentFile() {
+    var b = document.querySelector('.eitm-file-tab.selected');
+    return b ? b.getAttribute('data-file') : 'info.log';
+  }
+  function updateDownload() {
+    if (cur) $('eitm-l-download').href = runUrl(cur.id, cur.file);
+  }
+
+  all('.eitm-file-tab').forEach(function (b) {
+    b.addEventListener('click', function () {
+      all('.eitm-file-tab').forEach(function (x) { x.classList.toggle('selected', x === b); });
+      if (!cur) return;
+      cur.file = b.getAttribute('data-file');
+      cur.offset = 0; cur.text = ''; cur.truncated = false; cur.seq = ++seq;
+      updateDownload();
+      $('eitm-l-log').innerHTML = '<span class="eitm-log-empty">Loading&hellip;</span>';
+      fetchText().catch(function (e) { $('eitm-l-log').innerHTML = '<span class="eitm-log-empty">' + esc(e.message) + '</span>'; });
+    });
+  });
+  $('eitm-l-filter').addEventListener('input', function () { if (cur) renderAll(); });
+  $('eitm-l-follow').addEventListener('change', follow);
+  $('eitm-run-select').addEventListener('change', function () {
+    if (cur && cur.driving && this.value !== cur.id &&
+        !confirm('This page is processing run ' + cur.id + '. Switching pauses it (select it again and click "Continue run" to go on). Switch?')) {
+      this.value = cur.id;
+      return;
+    }
+    load(this.value, false);
+  });
+  $('eitm-l-download').addEventListener('click', function (e) { if (!cur) e.preventDefault(); });
+  $('eitm-l-csv').addEventListener('click', function (e) { if (!cur) e.preventDefault(); });
+  $('eitm-l-open').addEventListener('click', function (e) { if (!cur) e.preventDefault(); });
+
+  $('eitm-l-resume').addEventListener('click', function () { if (cur && !cur.driving) driveRun(); });
+  $('eitm-l-stop').addEventListener('click', function () {
+    if (!cur || !confirm('Stop the run? Tasks already created stay; you can start a new run later to continue.')) return;
+    var mine = cur;
+    mine.stopping = true;
+    clearTimeout(mine.timer);
+    request('POST', runUrl(mine.id, 'stop')).then(function (d) {
+      if (cur !== mine) return;
+      mine.driving = false; mine.stopping = false;
+      showState(d);
+      finished(mine);
+    }).catch(function (e) { mine.stopping = false; alert('Could not stop: ' + e.message); });
+  });
+
+  window.addEventListener('beforeunload', function (e) {
+    if (cur && cur.driving) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  // ── API used by the Migration tab ────────────────────────────────────
+  window.EITMLogs = {
+    busy: function () { return !!(cur && cur.driving); },
+    startRun: function (j) {
+      var sel = $('eitm-run-select');
+      var empty = sel.querySelector('option[value=""]');
+      if (empty) empty.remove();
+      var opt = document.createElement('option');
+      opt.value = j.run_id;
+      opt.textContent = j.run_id + ' \u2014 running';
+      sel.insertBefore(opt, sel.firstChild);
+      showPane('logs');
+      load(j.run_id, true);
+    }
+  };
+
+  // Initial: the newest run, and the Logs tab if the URL asks for it.
+  if (location.hash === '#logs') showPane('logs');
+  var firstRun = $('eitm-run-select').value;
+  if (firstRun) load(firstRun, false);
 })();
 <% end %>

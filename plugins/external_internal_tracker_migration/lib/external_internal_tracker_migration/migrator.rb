@@ -26,17 +26,27 @@ module ExternalInternalTrackerMigration
       def initialize(attrs = {})
         attrs.each { |k, v| public_send("#{k}=", v) if ATTRS.include?(k.to_sym) }
       end
+
+      def to_h
+        ATTRS.each_with_object({}) { |a, h| h[a.to_s] = public_send(a) }
+      end
     end
 
-    attr_reader :counts, :logger
+    # Tasks handled per step request. Small enough that one request never
+    # gets near a web-server / proxy timeout.
+    BATCH_SIZE = 20
 
-    def initialize(internal_project, external_project, options, user = User.current, catalog = Access.catalog)
+    attr_reader :counts, :logger, :state
+
+    def initialize(internal_project, external_project, options, user = User.current, logger = nil, state = nil)
       @internal = internal_project
       @external = external_project
       @options  = options
       @user     = user
-      @catalog  = catalog
+      @logger   = logger
+      @state    = state || {}
       @counts   = Hash.new(0)
+      (@state['counts'] || {}).each { |k, v| @counts[k.to_sym] = v.to_i }
       @std      = Array(options.standard_fields) | ['subject']
       @cf_ids   = Array(options.custom_field_ids).map(&:to_i)
     end
@@ -56,7 +66,7 @@ module ExternalInternalTrackerMigration
 
     # { internal_issue_id => [external_issue_id, ...] } for the given scope.
     def self.links_for(scope, external_project_ids)
-      return {} if external_project_ids.empty?
+      return {} if external_project_ids.blank?
 
       tbl           = Issue.table_name
       ext_issue_ids = Issue.where(project_id: external_project_ids).select("#{tbl}.id")
@@ -69,51 +79,148 @@ module ExternalInternalTrackerMigration
       links
     end
 
-    # ── Run ───────────────────────────────────────────────────────────────
+    # ── Run: start, then one step per request until finished ──────────────
 
-    def run
-      @logger = RunLogger.new(@internal, @external)
-      started = Time.now
+    # Creates the log folder and state file. Returns the run id.
+    # Raises when the log folder cannot be created (nothing is done then).
+    def self.start(internal, external, options, user, catalog)
+      logger = RunLogger.create(internal, external)
+      migrator = new(internal, external, options, user, logger)
+      migrator.begin_run(Access.external_project_ids(catalog))
+      logger.run_id
+    ensure
+      logger&.close
+    end
+
+    # Processes the next batch of the run. Returns the state hash,
+    # :busy when another request is processing this run, or nil if unknown.
+    def self.step(run_id, user)
+      logger = RunLogger.open(run_id)
+      return nil unless logger
+
+      logger.with_lock do
+        state = logger.read_state
+        next state unless state && state['status'] == 'running'
+
+        internal = Project.find_by(id: state['internal_id'])
+        external = Project.find_by(id: state['external_id'])
+        options  = Options.new(state['options'] || {})
+        migrator = new(internal, external, options, user, logger, state)
+        if internal.nil? || external.nil?
+          logger.error('Internal or external project no longer exists.')
+          migrator.end_run('aborted')
+        else
+          migrator.process_batch
+        end
+        migrator.state
+      end
+    ensure
+      logger&.close
+    end
+
+    # Marks a running run as stopped by the user.
+    def self.stop(run_id, user)
+      logger = RunLogger.open(run_id)
+      return nil unless logger
+
+      logger.with_lock do
+        state = logger.read_state
+        next state unless state && state['status'] == 'running'
+
+        migrator = new(Project.find_by(id: state['internal_id']), Project.find_by(id: state['external_id']),
+                       Options.new(state['options'] || {}), user, logger, state)
+        logger.warn("Run stopped by #{user.login} after #{state['processed']} of #{state['total']} task(s).")
+        migrator.end_run('stopped')
+        migrator.state
+      end
+    ensure
+      logger&.close
+    end
+
+    def begin_run(external_project_ids)
       log_header
-
-      links   = self.class.links_for(source_scope, Access.external_project_ids(@catalog))
-      ext_map = Issue.where(id: links.values.flatten.uniq).includes(:project).index_by(&:id)
+      total  = source_scope.count
+      linked = self.class.links_for(source_scope, external_project_ids).size
+      @logger.info("Tasks in scope   : #{total} (#{linked} already related to an external task, " \
+                   "#{total - linked} to create)")
+      @logger.warn('No internal task matches the selected project / trackers / status.') if total.zero?
 
       enable_custom_fields_on_external if @options.enable_custom_fields && !@options.dry_run
 
+      @state = {
+        'status'               => 'running',
+        'internal_id'          => @internal.id,
+        'external_id'          => @external.id,
+        'user_id'              => @user.id,
+        'options'              => @options.to_h,
+        'external_project_ids' => external_project_ids,
+        'last_id'              => 0,
+        'processed'            => 0,
+        'total'                => total,
+        'counts'               => {},
+        'started_at'           => Time.now.to_i
+      }
+      @logger.write_state(@state)
+    end
+
+    def process_batch
+      tbl   = Issue.table_name
+      batch = source_scope.where("#{tbl}.id > ?", @state['last_id'].to_i)
+                          .includes(:tracker, :status, :priority, :author, :assigned_to, :category,
+                                    :fixed_version, :project, :custom_values)
+                          .reorder("#{tbl}.id ASC")
+                          .limit(BATCH_SIZE).to_a
+      return end_run('finished') if batch.empty?
+
+      # Checked right before processing, so a task linked meanwhile (or by a
+      # previous step) is never given a second external task.
+      links   = self.class.links_for(Issue.where(id: batch.map(&:id)), @state['external_project_ids'])
+      ext_map = Issue.where(id: links.values.flatten.uniq).includes(:project).index_by(&:id)
+      limit_hit = false
+
       deliveries(@options.notify) do
-        source_scope.includes(:tracker, :status, :priority, :author, :assigned_to, :category,
-                              :fixed_version, :project, :custom_values)
-                    .find_each do |issue|
+        batch.each do |issue|
           if links.key?(issue.id)
             skip(issue, links[issue.id], ext_map)
-          elsif @options.limit && (@counts[:created] + @counts[:would_create]) >= @options.limit
-            @counts[:not_processed] += 1
+          elsif @options.limit && (@counts[:created] + @counts[:would_create]) >= @options.limit.to_i
+            limit_hit = true
+            break
           else
             create_for(issue)
           end
+          @state['last_id']   = issue.id
+          @state['processed'] = @state['processed'].to_i + 1
         end
       end
 
-      if @counts[:not_processed] > 0
-        @logger.warn("Limit of #{@options.limit} reached: #{@counts[:not_processed]} task(s) left for the next run.")
+      if limit_hit
+        left = source_scope.where("#{tbl}.id > ?", @state['last_id'].to_i).count
+        @counts[:not_processed] = left
+        @logger.warn("Limit of #{@options.limit} reached: #{left} task(s) not checked, run again to continue.")
+        end_run('finished')
+      elsif batch.size < BATCH_SIZE
+        end_run('finished')
+      else
+        save_state
       end
-      finish(started)
-      self
     rescue StandardError => e
-      @logger&.error("Run aborted: #{e.class}: #{e.message}\n#{Array(e.backtrace).first(10).join("\n")}")
-      @counts[:aborted] = 1
-      finish(started) if @logger
-      self
-    ensure
-      @logger&.close
+      @logger.error("Run aborted: #{e.class}: #{e.message}\n#{Array(e.backtrace).first(10).join("\n")}")
+      end_run('aborted')
     end
 
-    def run_id
-      @logger&.run_id
+    def end_run(status)
+      @state['status']      = status
+      @state['finished_at'] = Time.now.to_i
+      finish
+      save_state
     end
 
     private
+
+    def save_state
+      @state['counts'] = @counts.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+      @logger.write_state(@state)
+    end
 
     def skip(issue, external_ids, ext_map)
       @counts[:skipped] += 1
@@ -317,10 +424,8 @@ module ExternalInternalTrackerMigration
 
     # Creates the relation journals up front so their e-mails can be turned off.
     def silence_journal(issue)
-      return if @options.notify
-
       journal = issue.init_journal(@user)
-      journal.notify = false if journal.respond_to?(:notify=)
+      journal.notify = false if !@options.notify && journal.respond_to?(:notify=)
     end
 
     def deliveries(enabled, &block)
@@ -368,7 +473,8 @@ module ExternalInternalTrackerMigration
                    "#{", limit #{@options.limit}" if @options.limit}")
     end
 
-    def finish(started)
+    def finish
+      started = Time.at(@state['started_at'].to_i)
       totals = [
         "Created            : #{@counts[:created]}",
         "Would create (dry) : #{@counts[:would_create]}",
@@ -376,7 +482,7 @@ module ExternalInternalTrackerMigration
         "Failed             : #{@counts[:failed]}",
         "Left (limit)       : #{@counts[:not_processed]}"
       ]
-      @logger.info("Run finished in #{(Time.now - started).round(1)}s - " \
+      @logger.info("Run #{@state['status']} after #{(Time.now - started).round(1)}s - " \
                    "created #{@counts[:created]}, would create #{@counts[:would_create]}, " \
                    "skipped #{@counts[:skipped]}, failed #{@counts[:failed]}")
       @logger.summary(<<~TXT)
@@ -385,9 +491,11 @@ module ExternalInternalTrackerMigration
         Started          : #{started.strftime('%Y-%m-%d %H:%M:%S')}
         Finished         : #{Time.now.strftime('%Y-%m-%d %H:%M:%S')}
         User             : #{@user.login}
-        Mode             : #{@options.dry_run ? 'DRY RUN' : 'LIVE'}#{' (ABORTED - see error.log)' if @counts[:aborted] > 0}
-        Internal project : #{@internal.name} (#{@internal.identifier})
-        External project : #{@external.name} (#{@external.identifier})
+        Mode             : #{@options.dry_run ? 'DRY RUN' : 'LIVE'}
+        Status           : #{@state['status'].to_s.upcase}#{' - see error.log' if @state['status'] == 'aborted'}
+        Tasks checked    : #{@state['processed']} of #{@state['total']}
+        Internal project : #{@internal.try(:name)} (#{@internal.try(:identifier)})
+        External project : #{@external.try(:name)} (#{@external.try(:identifier)})
         Standard fields  : #{@std.map { |k| FieldCatalog.label_for(k) }.join(', ')}
         Custom fields    : #{IssueCustomField.where(id: @cf_ids).pluck(:name).join(', ').presence || '(none)'}
 
