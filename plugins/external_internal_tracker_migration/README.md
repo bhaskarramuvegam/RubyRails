@@ -22,7 +22,8 @@ Open it from the top menu: **Tracker Migration** (`/tracker_migration`).
    * already related (any relation type) to a task in any external project →
      **SKIPPED**, noted in `info.log`;
    * otherwise → the external task is created in the selected external project
-     with the same tracker (or the fallback tracker you chose), the ticked field
+     with the tracker **Customization (External)** (configurable; the tool page
+     can also pick another tracker or "same tracker as the internal task"), the ticked field
      values are copied, and a **Related to** relation is added between the two.
      Creation and relation are one transaction: if the relation fails, the
      external task is rolled back.
@@ -79,6 +80,7 @@ can also be opened and downloaded from **Tracker Migration → Previous runs / l
 |---|---|
 | Enable Tracker Migration | Master on/off switch |
 | Log folder | Where run folders are written (must be writable by Redmine) |
+| Tracker for new external tasks | Tracker every created external task gets. Default `Customization (External)`; it must be enabled in the external projects |
 | Customers | Keywords; a project (or a parent) whose name contains one is in scope |
 | **Configure projects** (button) | Popup with *Internal projects* (left) and *External projects* (right). Type part of a name and pick from the suggestions; only customer projects are suggested and a project can be on one side only. Click **Done**, then **Apply** to save |
 | **Migrate** (button) | Opens the tool with the saved projects |

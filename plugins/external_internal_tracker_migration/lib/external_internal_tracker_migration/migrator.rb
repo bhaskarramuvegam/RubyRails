@@ -15,7 +15,7 @@ module ExternalInternalTrackerMigration
         :tracker_ids,          # internal trackers to process ([] = all)
         :include_subprojects,  # also process sub-projects of the internal project
         :open_only,            # only open internal tasks
-        :fallback_tracker_id,  # external tracker used when the internal tracker is not enabled there
+        :target_tracker_id,    # tracker of every new external task; 'same' = same tracker as the internal task
         :enable_custom_fields, # enable ticked custom fields on the external project/tracker if missing
         :dry_run,              # check everything, create nothing
         :notify,               # send e-mail notifications
@@ -287,12 +287,10 @@ module ExternalInternalTrackerMigration
     def build_external(issue, warnings)
       tracker = target_tracker(issue.tracker)
       unless tracker
-        warnings << "tracker \"#{issue.tracker.try(:name)}\" is not enabled in #{@external.name} " \
-                    'and no fallback tracker was selected'
+        name = same_tracker? ? issue.tracker.try(:name) : target_tracker_name
+        warnings << "tracker \"#{name}\" is not enabled in #{@external.name} " \
+                    '(project Settings > Issue tracking > Trackers)'
         return nil
-      end
-      if tracker != issue.tracker
-        warnings << "tracker \"#{issue.tracker.try(:name)}\" not enabled in external project, used \"#{tracker.name}\""
       end
 
       ext = Issue.new
@@ -327,12 +325,26 @@ module ExternalInternalTrackerMigration
       @std.include?(key)
     end
 
+    # 'same' (or nothing, for runs started by older versions) = keep the
+    # internal task's tracker; otherwise the selected tracker, e.g.
+    # "Customization (External)". nil when it is not enabled in the project.
+    def same_tracker?
+      @options.target_tracker_id.blank? || @options.target_tracker_id.to_s == 'same'
+    end
+
     def target_tracker(source_tracker)
       trackers = @external.trackers.to_a
-      return source_tracker if source_tracker && trackers.include?(source_tracker)
+      if same_tracker?
+        source_tracker && trackers.include?(source_tracker) ? source_tracker : nil
+      else
+        trackers.detect { |t| t.id == @options.target_tracker_id.to_i }
+      end
+    end
 
-      fallback = @options.fallback_tracker_id.presence && trackers.detect { |t| t.id == @options.fallback_tracker_id.to_i }
-      fallback
+    def target_tracker_name
+      return '(same tracker as the internal task)' if same_tracker?
+
+      Tracker.find_by(id: @options.target_tracker_id.to_i).try(:name) || "##{@options.target_tracker_id}"
     end
 
     def copy_status(issue, ext, warnings)
@@ -439,10 +451,13 @@ module ExternalInternalTrackerMigration
     # Only the external trackers this run can create tasks with.
     def enable_custom_fields_on_external
       ext_trackers = @external.trackers.to_a
-      wanted       = @options.tracker_ids.present? ? Tracker.where(id: @options.tracker_ids).to_a : ext_trackers
-      trackers     = ext_trackers & wanted
-      fallback     = ext_trackers.detect { |t| t.id == @options.fallback_tracker_id.to_i }
-      trackers    |= [fallback] if fallback
+      trackers =
+        if same_tracker?
+          wanted = @options.tracker_ids.present? ? Tracker.where(id: @options.tracker_ids).to_a : ext_trackers
+          ext_trackers & wanted
+        else
+          [target_tracker(nil)].compact
+        end
       IssueCustomField.where(id: @cf_ids).each do |cf|
         unless cf.is_for_all? || cf.projects.include?(@external)
           cf.projects << @external
@@ -466,6 +481,7 @@ module ExternalInternalTrackerMigration
                    "#{' + sub-projects' if @options.include_subprojects}")
       @logger.info("External project : #{@external.name} (#{@external.identifier})")
       @logger.info("Internal trackers: #{trackers.join(', ')}#{' - open tasks only' if @options.open_only}")
+      @logger.info("External tracker : #{target_tracker_name}")
       @logger.info("Standard fields  : #{@std.map { |k| FieldCatalog.label_for(k) }.join(', ')}")
       @logger.info("Custom fields    : #{cf_names.any? ? cf_names.join(', ') : '(none)'}")
       @logger.info("Mode             : #{@options.dry_run ? 'DRY RUN (nothing is saved)' : 'LIVE'}" \
@@ -496,6 +512,7 @@ module ExternalInternalTrackerMigration
         Tasks checked    : #{@state['processed']} of #{@state['total']}
         Internal project : #{@internal.try(:name)} (#{@internal.try(:identifier)})
         External project : #{@external.try(:name)} (#{@external.try(:identifier)})
+        External tracker : #{target_tracker_name}
         Standard fields  : #{@std.map { |k| FieldCatalog.label_for(k) }.join(', ')}
         Custom fields    : #{IssueCustomField.where(id: @cf_ids).pluck(:name).join(', ').presence || '(none)'}
 

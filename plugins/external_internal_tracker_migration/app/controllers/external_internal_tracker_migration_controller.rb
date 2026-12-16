@@ -52,7 +52,13 @@ class ExternalInternalTrackerMigrationController < ApplicationController
       }
     end
 
+    default_tracker = Access.external_tracker
     render json: {
+      default_tracker: {
+        name:    Access.external_tracker_name,
+        id:      default_tracker.try(:id),
+        enabled: !!(default_tracker && ext_trackers.include?(default_tracker))
+      },
       internal:        { id: internal.id, name: internal.name },
       external:        { id: external.id, name: external.name },
       trackers:        trackers,
@@ -79,6 +85,17 @@ class ExternalInternalTrackerMigrationController < ApplicationController
       tracker_ids: Array(params[:tracker_ids]).reject(&:blank?).map(&:to_i)
     )
     return run_failed('Select at least one internal tracker to process.') if options.tracker_ids.empty?
+    if options.target_tracker_id.blank?
+      return run_failed('Select the tracker for the external tasks.')
+    end
+    if options.target_tracker_id != 'same'
+      target  = Tracker.find_by(id: options.target_tracker_id.to_i)
+      ext_prj = Project.find(params[:external_id])
+      unless target && ext_prj.trackers.include?(target)
+        return run_failed("Tracker \"#{target.try(:name) || options.target_tracker_id}\" is not enabled in #{ext_prj.name}. " \
+                          'Enable it in that project (Settings > Issue tracking > Trackers) or pick another tracker.')
+      end
+    end
     if !options.dry_run && !Setting.cross_project_issue_relations?
       return run_failed('Cross-project task relations are disabled (Administration » Settings » Issue tracking). ' \
                         'Enable them before a live run.')
@@ -236,7 +253,7 @@ class ExternalInternalTrackerMigrationController < ApplicationController
       custom_field_ids:     Array(params[:custom_field_ids]).reject(&:blank?).map(&:to_i),
       include_subprojects:  params[:include_subprojects].to_s == '1',
       open_only:            params[:open_only].to_s == '1',
-      fallback_tracker_id:  params[:fallback_tracker_id].presence,
+      target_tracker_id:    params[:target_tracker_id].to_s.strip.presence,
       enable_custom_fields: params[:enable_custom_fields].to_s == '1',
       # A live run must be asked for explicitly; anything else is a dry run.
       dry_run:              params[:mode].to_s != 'live',

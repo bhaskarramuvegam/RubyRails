@@ -93,6 +93,22 @@ details.eitm-s-auto summary { cursor:pointer; font-weight:bold; font-size:13px; 
     </div>
 
     <div class="eitm-s-setting">
+      <label for="eitm-s-tracker">Tracker for new external tasks</label>
+      <% eitm_tracker_name = eitm_access.external_tracker_name %>
+      <% eitm_tracker_names = Tracker.sorted.map(&:name) %>
+      <%= select_tag 'settings[external_tracker_name]',
+            options_for_select((eitm_tracker_names | [eitm_tracker_name]), eitm_tracker_name),
+            id: 'eitm-s-tracker', style: 'min-width:260px;' %>
+      <p class="eitm-s-hint">Every external task the tool creates gets this tracker
+        (default <code><%= ExternalInternalTrackerMigration::Access::DEFAULT_EXTERNAL_TRACKER %></code>).
+        It must be enabled in the external projects. The tool page can still pick another tracker per run.</p>
+      <% unless eitm_access.external_tracker %>
+        <div class="flash warning" style="margin-top:6px;">No tracker named <strong><%= eitm_tracker_name %></strong> exists in Redmine.
+          Create it (Administration &raquo; Trackers) or choose another one above.</div>
+      <% end %>
+    </div>
+
+    <div class="eitm-s-setting">
       <label for="eitm-s-log-dir">Log folder</label>
       <%= text_field_tag 'settings[log_dir]', @settings['log_dir'], id: 'eitm-s-log-dir', size: 70,
             placeholder: Rails.root.join('log', 'external_internal_tracker_migration').to_s %>

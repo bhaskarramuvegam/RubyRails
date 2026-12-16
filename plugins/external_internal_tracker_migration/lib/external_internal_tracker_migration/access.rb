@@ -182,6 +182,19 @@ module ExternalInternalTrackerMigration
 
     # ── Log folder ────────────────────────────────────────────────────────
 
+    DEFAULT_EXTERNAL_TRACKER = 'Customization (External)'.freeze
+
+    # Name of the tracker every new external task gets.
+    def external_tracker_name
+      settings['external_tracker_name'].to_s.strip.presence || DEFAULT_EXTERNAL_TRACKER
+    end
+
+    # The Tracker record for external_tracker_name (case-insensitive), or nil.
+    def external_tracker
+      name = external_tracker_name.downcase
+      Tracker.sorted.to_a.detect { |t| t.name.to_s.strip.downcase == name }
+    end
+
     def default_log_root
       Rails.root.join('log', 'external_internal_tracker_migration').to_s
     end

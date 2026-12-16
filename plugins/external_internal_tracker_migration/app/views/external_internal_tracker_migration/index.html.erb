@@ -128,9 +128,12 @@
           </table>
 
           <div class="eitm-options-row">
-            <label for="eitm-fallback">If the internal tracker is not enabled in the external project, create as:</label>
-            <select name="fallback_tracker_id" id="eitm-fallback"></select>
+            <label for="eitm-target"><strong>Create the external tasks with tracker:</strong></label>
+            <select name="target_tracker_id" id="eitm-target"></select>
+            <span class="eitm-hint-inline">Default from the plugin configuration:
+              <strong><%= ExternalInternalTrackerMigration::Access.external_tracker_name %></strong></span>
           </div>
+          <div class="flash warning" id="eitm-target-warning" style="display:none;"></div>
         </div>
       </div>
 
@@ -146,12 +149,17 @@
           <div class="eitm-field-grid" id="eitm-std-fields"></div>
 
           <div class="eitm-subhead">
-            Custom fields
+            <button type="button" class="eitm-toggle" id="eitm-cf-toggle" aria-expanded="true" aria-controls="eitm-cf-body"
+                    title="Expand / collapse custom fields">
+              <span class="eitm-caret" aria-hidden="true">&#9662;</span> Custom fields
+            </button>
+            <span class="eitm-count-pill" id="eitm-cf-count"></span>
             <button type="button" class="eitm-small" data-check="cf" data-value="1">All</button>
             <button type="button" class="eitm-small" data-check="cf" data-value="0">None</button>
             <button type="button" class="eitm-small" data-check="cf-both">Only fields in both projects</button>
             <input type="text" id="eitm-cf-filter" placeholder="Filter custom fields...">
           </div>
+          <div id="eitm-cf-body">
           <table class="list eitm-table">
             <thead>
               <tr>
@@ -170,6 +178,7 @@
             otherwise a warning is logged. Values that are invalid in the external project (for example a user who
             is not a member there) are left empty and logged.
           </p>
+          </div><%# /eitm-cf-body %>
           <label>
             <%= check_box_tag :enable_custom_fields, '1', false, id: 'eitm-enable-cf' %>
             Enable the ticked custom fields on the external project and its trackers when they are missing
@@ -385,8 +394,7 @@
         '<td>' + t.total + '</td>' +
         '<td>' + t.linked + '</td>' +
         '<td><strong>' + t.missing + '</strong></td>' +
-        '<td>' + (t.in_external ? '<span class="eitm-badge eitm-ok">same tracker</span>'
-                                : '<span class="eitm-badge eitm-no">not enabled &rarr; fallback</span>') + '</td>' +
+        '<td class="eitm-ext-tracker" data-name="' + esc(t.name) + '" data-in-external="' + (t.in_external ? '1' : '0') + '"></td>' +
         '</tr>';
     });
     if (!d.trackers.length) tb = '<tr><td colspan="6" class="eitm-empty">No tasks in this project.</td></tr>';
@@ -394,12 +402,30 @@
     $('eitm-trackers-total').innerHTML = '<tr class="eitm-total"><td></td><td>Total</td><td>' + tot + '</td><td>' +
       lnk + '</td><td><strong>' + mis + '</strong></td><td></td></tr>';
 
-    // Fallback tracker
-    var fb = '<option value="">(none &mdash; log an error)</option>';
-    d.external_trackers.forEach(function (t) { fb += '<option value="' + t.id + '">' + esc(t.name) + '</option>'; });
-    var prevFb = $('eitm-fallback').value;
-    $('eitm-fallback').innerHTML = fb;
-    if (prevFb) $('eitm-fallback').value = prevFb;
+    // Tracker of the new external tasks (default: plugin setting, e.g. "Customization (External)")
+    var dt = d.default_tracker || {};
+    var sel = $('eitm-target'), prev = sel.value;
+    var opts = '<option value="">&mdash; select a tracker &mdash;</option>';
+    d.external_trackers.forEach(function (t) {
+      opts += '<option value="' + t.id + '">' + esc(t.name) + (t.id === dt.id ? ' (default)' : '') + '</option>';
+    });
+    opts += '<option value="same">(same tracker as the internal task)</option>';
+    sel.innerHTML = opts;
+    if (prev && sel.querySelector('option[value="' + prev + '"]')) sel.value = prev;
+    else if (dt.enabled) sel.value = String(dt.id);
+    else sel.value = '';
+
+    var warn = $('eitm-target-warning');
+    if (dt.enabled) {
+      warn.style.display = 'none';
+    } else {
+      warn.innerHTML = 'The default tracker <strong>' + esc(dt.name) + '</strong> ' +
+        (dt.id ? 'is not enabled in <strong>' + esc(d.external.name) + '</strong>. Enable it there ' +
+                 '(project Settings &raquo; Issue tracking &raquo; Trackers) and reload, or pick another tracker above.'
+               : 'does not exist in Redmine. Check the tracker name in the plugin configuration, or pick another tracker above.');
+      warn.style.display = '';
+    }
+    updateTrackerCells();
 
     // Standard fields
     var sf = '';
@@ -430,8 +456,51 @@
     });
     if (!d.custom_fields.length) cf = '<tr><td colspan="6" class="eitm-empty">No task custom fields defined.</td></tr>';
     $('eitm-cf-fields').innerHTML = cf;
+    updateCfCount();
     filterCf();
     updateSummary();
+  }
+
+  function updateTrackerCells() {
+    var sel = $('eitm-target');
+    var chosen = sel.value;
+    var label = chosen && chosen !== 'same' ? sel.options[sel.selectedIndex].text.replace(/ \(default\)$/, '') : '';
+    all('#eitm-trackers .eitm-ext-tracker').forEach(function (td) {
+      if (!chosen) {
+        td.innerHTML = '<span class="eitm-badge eitm-no">select a tracker below</span>';
+      } else if (chosen === 'same') {
+        td.innerHTML = td.getAttribute('data-in-external') === '1'
+          ? '<span class="eitm-badge eitm-ok">' + esc(td.getAttribute('data-name')) + '</span>'
+          : '<span class="eitm-badge eitm-no">not enabled &rarr; tasks fail</span>';
+      } else {
+        td.innerHTML = '<span class="eitm-badge eitm-ok">' + esc(label) + '</span>';
+      }
+    });
+  }
+  $('eitm-target').addEventListener('change', function () { updateTrackerCells(); updateSummary(); });
+
+  // ── Custom fields: expand / collapse (remembered in this browser) ─────
+  var CF_KEY = 'eitm.customFieldsCollapsed';
+  function setCfCollapsed(collapsed) {
+    $('eitm-cf-body').style.display = collapsed ? 'none' : '';
+    $('eitm-cf-filter').style.display = collapsed ? 'none' : '';
+    $('eitm-cf-toggle').setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    $('eitm-cf-toggle').classList.toggle('collapsed', collapsed);
+    try { localStorage.setItem(CF_KEY, collapsed ? '1' : '0'); } catch (x) { /* storage unavailable */ }
+  }
+  $('eitm-cf-toggle').addEventListener('click', function () {
+    setCfCollapsed(this.getAttribute('aria-expanded') === 'true');
+  });
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem(CF_KEY); } catch (x) { /* storage unavailable */ }
+    setCfCollapsed(saved === '1');
+  })();
+
+  function updateCfCount() {
+    var boxes = all('input[name="custom_field_ids[]"]');
+    var n = boxes.filter(function (c) { return c.checked; }).length;
+    $('eitm-cf-count').textContent = boxes.length ? n + ' of ' + boxes.length + ' selected' : '';
   }
 
   // ── Field helpers ────────────────────────────────────────────────────
@@ -471,8 +540,16 @@
   all('.eitm-reload').forEach(function (c) { c.addEventListener('change', loadPreview); });
   form.addEventListener('change', updateSummary);
 
+  function trackerText() {
+    var sel = $('eitm-target');
+    if (!sel.value) return '(<span class="eitm-warn-text">no tracker selected</span>)';
+    if (sel.value === 'same') return 'with the same tracker as the internal task';
+    return 'as <strong>' + esc(sel.options[sel.selectedIndex].text.replace(/ \(default\)$/, '')) + '</strong>';
+  }
+
   function updateSummary() {
     if (!lastData) return;
+    updateCfCount();
     var ids = {};
     all('input[name="tracker_ids[]"]:checked').forEach(function (c) { ids[c.value] = true; });
     var missing = 0, linked = 0;
@@ -482,7 +559,7 @@
     var cf  = all('input[name="custom_field_ids[]"]:checked').length;
     $('eitm-run-summary').innerHTML =
       (live ? '<strong class="eitm-warn-text">LIVE:</strong> create up to ' : 'Dry run: check ') +
-      '<strong>' + missing + '</strong> external task(s) in <strong>' + esc(lastData.external.name) +
+      '<strong>' + missing + '</strong> external task(s) ' + trackerText() + ' in <strong>' + esc(lastData.external.name) +
       '</strong>, skip <strong>' + linked + '</strong> already related task(s); copying ' +
       std + ' standard and ' + cf + ' custom field(s).';
     $('eitm-submit').value = live ? 'Run live migration' : 'Run dry run';
@@ -495,6 +572,9 @@
     }
     if (!all('input[name="tracker_ids[]"]:checked').length) {
       alert('Select at least one internal tracker.'); return;
+    }
+    if (!$('eitm-target').value) {
+      alert('Select the tracker for the external tasks (step 2).'); return;
     }
     if (window.EITMLogs && window.EITMLogs.busy()) {
       alert('A run is still in progress in the Logs tab. Wait for it to finish or stop it first.'); return;
