@@ -2,6 +2,19 @@
 # This module patches the Issue model to support parent-to-child field replication
 
 module RedmineParentToChildUpdate
+  # Used until the admin saves the "auto-open popup" setting; matched by name, case-insensitive.
+  DEFAULT_AUTO_POPUP_TRACKERS = ['Change Request', 'User Story', 'Customer Feedback',
+                                 'Internal Improvement', 'Bug'].freeze
+
+  # Tracker IDs (strings) whose newly created top-level issues auto-open the child popup.
+  def self.auto_popup_tracker_ids
+    stored = (Setting.plugin_redmine_parent_to_child_update || {})['auto_popup_tracker_ids'] rescue nil
+    return Array(stored).map(&:to_s).reject(&:blank?) unless stored.nil?
+
+    defaults = DEFAULT_AUTO_POPUP_TRACKERS.map(&:downcase)
+    Tracker.all.select { |t| defaults.include?(t.name.to_s.downcase) }.map { |t| t.id.to_s }
+  end
+
   module IssuePatch
     def self.included(base)
       base.send(:include, InstanceMethods)

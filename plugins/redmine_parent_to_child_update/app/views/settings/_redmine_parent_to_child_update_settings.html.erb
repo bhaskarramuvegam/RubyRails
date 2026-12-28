@@ -262,7 +262,38 @@ function pcuResetFooterColor() {
 </div>
 
 <%# ═══════════════════════════════════════════════════════════════════════════
-    SECTION 5 – Child issue type dropdown items (per parent tracker)
+    SECTION 5 – Trackers that auto-open the child popup after creation
+    ═══════════════════════════════════════════════════════════════════════════ %>
+<% auto_popup_ids = RedmineParentToChildUpdate.auto_popup_tracker_ids %>
+<div class="pcu-box">
+  <div class="pcu-box-head">Auto-open child popup after creating these trackers</div>
+  <div class="pcu-box-body">
+    <p style="margin:0 0 10px;font-size:13px;color:#555;">
+      When a user creates a new issue of a ticked tracker, the <em>Create Child Tracker</em>
+      popup opens automatically on that issue's page. Issues created as subtasks (with a
+      parent) never auto-open it.
+    </p>
+    <%# Keeps the key present when every box is unticked, so "none" is saved instead of the defaults %>
+    <%= hidden_field_tag 'settings[auto_popup_tracker_ids][]', '', id: nil %>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 24px;">
+      <% Tracker.order(:name).each do |tracker| %>
+        <label for="pcu-auto-popup-<%= tracker.id %>"
+               style="float:none;margin-left:0;width:auto;min-width:200px;text-align:left;
+                      font-weight:normal;font-size:13px;display:inline-flex;align-items:center;gap:6px;">
+          <%= check_box_tag 'settings[auto_popup_tracker_ids][]', tracker.id,
+                auto_popup_ids.include?(tracker.id.to_s), id: "pcu-auto-popup-#{tracker.id}" %>
+          <%= tracker.name %>
+        </label>
+      <% end %>
+    </div>
+    <p class="pcu-hint" style="margin-top:8px;">
+      Which child types the popup offers for each tracker is set in the table below.
+    </p>
+  </div>
+</div>
+
+<%# ═══════════════════════════════════════════════════════════════════════════
+    SECTION 6 – Child issue type dropdown items (per parent tracker)
     ═══════════════════════════════════════════════════════════════════════════ %>
 <div class="pcu-box">
   <div class="pcu-box-head">Child issue type dropdown items (per parent tracker)</div>

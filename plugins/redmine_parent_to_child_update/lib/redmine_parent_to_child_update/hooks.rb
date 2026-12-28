@@ -46,7 +46,8 @@ module RedmineParentToChildUpdate
     end
 
     # ─── 2. AFTER NEW ISSUE SAVED ─────────────────────────────────────────────
-    # Schedule the show-page popup only for CR-type issues.
+    # Schedule the show-page popup for trackers ticked in plugin settings
+    # (default: Change Request, User Story, Customer Feedback, Internal Improvement, Bug).
     # We no longer process create_child / create_additional_tasks params here
     # because child creation now happens via AJAX from the show-page popup —
     # that path supports required custom fields and gives the user proper feedback.
@@ -59,8 +60,7 @@ module RedmineParentToChildUpdate
       return unless issue.tracker
       # Never auto-popup for issues that already have a parent (child issues)
       return if issue.parent_id.present?
-      # Only schedule popup for hardcoded parent-tracker types
-      return unless %w[change\ request user\ story].any? { |n| n.casecmp?(issue.tracker.name) }
+      return unless RedmineParentToChildUpdate.auto_popup_tracker_ids.include?(issue.tracker_id.to_s)
       return unless controller && controller.session
 
       controller.session[:redmine_parent_to_child_show_prompt_for] = issue.id.to_i
