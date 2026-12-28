@@ -672,11 +672,9 @@ module RedmineParentToChildUpdate
             redirect_to: issue_path(primary_child)
           }, status: :created
         else
-          # Task created under a User Story: reopen the popup after the page reloads so
-          # several Tasks can be added in a row. The user ends the loop by closing the popup.
-          if @issue.tracker.name.to_s.casecmp?('user story') && !child_is_chain_parent
-            session[:redmine_parent_to_child_show_prompt_for] = @issue.id
-          end
+          # Reopen the popup on the parent's page after the reload so several children can
+          # be added in a row. The user ends the loop by closing the popup.
+          session[:redmine_parent_to_child_show_prompt_for] = @issue.id
           render json: {
             children: created_children.map { |c| { id: c.id, subject: c.subject, url: issue_path(c) } }
           }, status: :created
