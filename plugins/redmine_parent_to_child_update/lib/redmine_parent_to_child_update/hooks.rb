@@ -230,6 +230,9 @@ module RedmineParentToChildUpdate
       output << "#pcu-child-modal .jstEditor{width:100% !important;overflow:visible;}"
       output << "#pcu-child-modal .jstEditor textarea{height:80px;width:100% !important;box-sizing:border-box;"
       output << "  border:1.5px solid #e2e8f0;border-radius:7px;}"
+      # Description / long-text boxes follow the popup font size; !important beats Redmine/theme textarea rules
+      output << "#pcu-child-modal textarea{font-size:var(--pcu-fs) !important;font-family:inherit !important;line-height:1.5 !important;}"
+      output << "#pcu-child-modal .jstPreview img,#pcu-child-modal .wiki-preview img{max-width:100%;height:auto;}"
       # jstoolbar toolbar row must allow its pickers to overflow
       output << "#pcu-child-modal .jstElements{overflow:visible;position:relative;}"
       # Pickers are portaled to body by JS — no modal-scoped CSS needed for them
@@ -607,7 +610,7 @@ module RedmineParentToChildUpdate
       output << "        if(initVal) inp.value='#'+initVal;"
       output << "      } else if(cf.field_format==='text'){"
       output << "        inp=document.createElement('textarea'); inp.rows=3;"
-      output << "        inp.style.cssText='width:100%;padding:5px 8px;font-size:12px;box-sizing:border-box;min-height:80px;resize:vertical;';"
+      output << "        inp.style.cssText='width:100%;padding:8px 10px;box-sizing:border-box;min-height:80px;resize:vertical;';"
       output << "        if(cf.is_standard&&cf.std_key==='description') inp.id='pcu-desc-textarea';"
       output << "        if(initVal) inp.value=initVal;"
       output << "      } else if(cf.field_format==='color'){"
@@ -741,8 +744,12 @@ module RedmineParentToChildUpdate
       output << "                  body:'text='+encodeURIComponent(text)+'&authenticity_token='+encodeURIComponent(token)+'&project_id=#{ERB::Util.url_encode(issue.project.identifier.to_s)}'"
       output << "                }).then(function(r){return r.text();})"
       output << "                  .then(function(html){"
-      # Wrap in .wiki so Redmine's wiki stylesheet (headings, bold, lists, code) applies
-      output << "                    previewBox.innerHTML='<div class=\"wiki\">'+( html||'<em style=\"color:#94a3b8\">(empty)</em>' )+'</div>';"
+      # Wrap in .wiki so Redmine's wiki stylesheet (headings, bold, lists, code) applies.
+      # Built in an inert <template> so pasted-image srcs are swapped before the browser requests them.
+      output << "                    var tpl=document.createElement('template');"
+      output << "                    tpl.innerHTML='<div class=\"wiki\">'+( html||'<em style=\"color:#94a3b8\">(empty)</em>' )+'</div>';"
+      output << "                    pcuShowPastedImages(tpl.content);"
+      output << "                    previewBox.innerHTML=''; previewBox.appendChild(tpl.content);"
       output << "                    _prevFetching=false;"
       output << "                  })"
       output << "                  .catch(function(e){previewBox.innerHTML='<em style=\"color:#c62828\">Preview failed.</em>';_prevFetching=false;});"
@@ -835,6 +842,16 @@ module RedmineParentToChildUpdate
       output << "  });"
       output << "}"
       output << "var pcuPastedFiles=[];"
+      # Pasted images are uploaded only on save, so the preview shows them from a local blob URL
+      output << "var pcuPastedUrls={};"
+      output << "function pcuShowPastedImages(root){"
+      output << "  root.querySelectorAll('img').forEach(function(img){"
+      output << "    var src=(img.getAttribute('src')||'').split('?')[0];"
+      output << "    var name=src.substring(src.lastIndexOf('/')+1);"
+      output << "    try{ name=decodeURIComponent(name); }catch(e){}"
+      output << "    if(pcuPastedUrls[name]) img.setAttribute('src',pcuPastedUrls[name]);"
+      output << "  });"
+      output << "}"
       output << "document.addEventListener('paste',function(e){"
       output << "  var ta=e.target;"
       output << "  if(!ta||ta.id!=='pcu-desc-textarea') return;"
@@ -845,7 +862,9 @@ module RedmineParentToChildUpdate
       output << "    var blob=items[i].getAsFile(); if(!blob) continue;"
       output << "    var ext=(items[i].type.split('/')[1]||'png').replace('jpeg','jpg').replace(/[^a-z0-9]/gi,'');"
       output << "    var name='image-'+Date.now()+'-'+pcuPastedFiles.length+'.'+ext;"
-      output << "    pcuPastedFiles.push(new File([blob],name,{type:blob.type}));"
+      output << "    var pf=new File([blob],name,{type:blob.type});"
+      output << "    pcuPastedFiles.push(pf);"
+      output << "    pcuPastedUrls[name]=URL.createObjectURL(pf);"
       output << "    var ref=#{md_fmt ? "'!['+name+']('+name+')'" : "'!'+name+'!'"};"
       output << "    var s=ta.selectionStart,en=ta.selectionEnd;"
       output << "    ta.value=ta.value.substring(0,s)+ref+'\\n'+ta.value.substring(en);"
