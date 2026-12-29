@@ -293,7 +293,38 @@ function pcuResetFooterColor() {
 </div>
 
 <%# ═══════════════════════════════════════════════════════════════════════════
-    SECTION 6 – Child issue type dropdown items (per parent tracker)
+    SECTION 6 – Trackers that show the "Auto create Dev & Test tasks" button
+    ═══════════════════════════════════════════════════════════════════════════ %>
+<% dev_test_ids = RedmineParentToChildUpdate.dev_test_tracker_ids %>
+<div class="pcu-box">
+  <div class="pcu-box-head">"Auto create Dev &amp; Test tasks" button</div>
+  <div class="pcu-box-body">
+    <p style="margin:0 0 10px;font-size:13px;color:#555;">
+      Issues of a ticked tracker get an <em>Auto create Dev &amp; Test tasks</em> button in their
+      Subtasks section. After a Yes / No confirmation it creates two <strong>Task</strong> subtasks:
+      <em>Development Task</em> (Task Category = Development) and <em>Testing Task</em>
+      (Task Category = Testing). Other fields are filled from the parent the same way as in the popup.
+      Each is created only once per issue: if a Task with that Task Category already exists under
+      the issue, it is skipped, and the button is greyed out once both exist.
+    </p>
+    <%# Keeps the key present when every box is unticked, so "none" is saved instead of the defaults %>
+    <%= hidden_field_tag 'settings[dev_test_tracker_ids][]', '', id: nil %>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 24px;">
+      <% Tracker.order(:name).each do |tracker| %>
+        <label for="pcu-dev-test-<%= tracker.id %>"
+               style="float:none;margin-left:0;width:auto;min-width:200px;text-align:left;
+                      font-weight:normal;font-size:13px;display:inline-flex;align-items:center;gap:6px;">
+          <%= check_box_tag 'settings[dev_test_tracker_ids][]', tracker.id,
+                dev_test_ids.include?(tracker.id.to_s), id: "pcu-dev-test-#{tracker.id}" %>
+          <%= tracker.name %>
+        </label>
+      <% end %>
+    </div>
+  </div>
+</div>
+
+<%# ═══════════════════════════════════════════════════════════════════════════
+    SECTION 7 – Child issue type dropdown items (per parent tracker)
     ═══════════════════════════════════════════════════════════════════════════ %>
 <div class="pcu-box">
   <div class="pcu-box-head">Child issue type dropdown items (per parent tracker)</div>

@@ -3,7 +3,8 @@
 
 module RedmineParentToChildUpdate
   class ChildIssuesController < ApplicationController
-    before_action :find_issue, only: [:get_trackers, :get_required_fields, :create_child, :list_children]
+    before_action :find_issue, only: [:get_trackers, :get_required_fields, :create_child, :list_children,
+                                      :auto_create_dev_test]
 
     accept_api_auth :create_child
 
@@ -27,6 +28,10 @@ module RedmineParentToChildUpdate
       'parent_issue_id'  => { name: ->{ l(:field_parent_issue)    }, format: 'text'   },
     }.freeze
 
+    # Std fields the popup leaves blank for Task-level children (see no_inherit).
+    # The Dev & Test tracker, field and task names are in RedmineParentToChildUpdate::DevTest.
+    NO_INHERIT_STD_KEYS = %w[assigned_to_id start_date due_date estimated_hours].freeze
+
     # Return fields (standard + custom) to display in the child-creation popup.
     def get_required_fields
       return render_404 unless @issue
@@ -37,6 +42,18 @@ module RedmineParentToChildUpdate
 
       tracker = Tracker.find_by(id: tracker_id)
       return render json: { fields: [] } unless tracker
+
+      render json: { fields: popup_fields_for(tracker, params[:status_id].to_i) }
+    rescue => e
+      Rails.logger.error("PCU get_required_fields error: #{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}")
+      render json: { error: "Failed to load fields: #{e.message}", fields: [] }, status: :internal_server_error
+    end
+
+    # Popup fields for a new child of +tracker+ under @issue, values pre-filled from the parent.
+    # selected_status_id: Status picked in the popup (0 = tracker's default status).
+    # Shared with auto_create_dev_test so both paths fill fields the same way.
+    private def popup_fields_for(tracker, selected_status_id = 0)
+      tracker_id = tracker.id
 
       # Don't inherit dates, assignee or estimated hours when either the child
       # tracker OR the parent tracker is Task-level — both need independent scheduling.
@@ -57,10 +74,9 @@ module RedmineParentToChildUpdate
           role_ids = User.current.roles_for_project(@issue.project)
                          .select { |r| r.builtin == 0 }.map(&:id)
 
-          # Use the status_id param if the user already changed the Status dropdown
-          # in the popup; otherwise fall back to the tracker's own default status.
+          # Use the Status the user picked in the popup, if any; otherwise fall back
+          # to the tracker's own default status.
           # Redmine 4.0+ stores a per-tracker default_status_id on the Tracker model.
-          selected_status_id = params[:status_id].to_i
           workflow_status_id = if selected_status_id > 0
                                  selected_status_id
                                elsif tracker.respond_to?(:default_status_id) && tracker.default_status_id.to_i > 0
@@ -459,10 +475,7 @@ module RedmineParentToChildUpdate
           end
         end
 
-        render json: { fields: all_fields }
-      rescue => e
-        Rails.logger.error("PCU get_required_fields error: #{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}")
-        render json: { error: "Failed to load fields: #{e.message}", fields: [] }, status: :internal_server_error
+        all_fields
       end
     end
 
@@ -513,20 +526,7 @@ module RedmineParentToChildUpdate
         if params[:std_fields].is_a?(ActionController::Parameters) || params[:std_fields].is_a?(Hash)
           params[:std_fields].each do |key, value|
             next if value.blank?
-            case key.to_s
-            when 'status_id'        then primary_child.status_id        = value.to_i
-            when 'estimated_hours'  then primary_child.estimated_hours  = value.to_f
-            when 'start_date'       then primary_child.start_date       = value
-            when 'due_date'         then primary_child.due_date         = value
-            when 'done_ratio'       then primary_child.done_ratio       = value.to_i.clamp(0, 100)
-            when 'description'      then primary_child.description      = value
-            when 'assigned_to_id'   then primary_child.assigned_to_id   = value.to_i
-            when 'author_id'        then primary_child.author_id        = value.to_i
-            when 'priority_id'      then primary_child.priority_id      = value.to_i
-            when 'category_id'      then primary_child.category_id      = value.to_i
-            when 'fixed_version_id' then primary_child.fixed_version_id = value.to_i
-            when 'is_private'       then primary_child.is_private       = (value == '1')
-            end
+            apply_std_field(primary_child, key, value)
           end
         end
 
@@ -700,12 +700,178 @@ module RedmineParentToChildUpdate
       } }
     end
 
+    # "Auto create Dev & Test tasks" button: creates a Development Task and a Testing Task under
+    # @issue without the popup, filled as if the popup were saved with its pre-filled values.
+    # Each is created only once per parent: a category that already has a Task is skipped, and
+    # nothing is created when both have one. What is created is validated before saving, so a
+    # validation error never leaves one task without the other.
+    def auto_create_dev_test
+      return render_404 unless @issue
+      unless User.current.allowed_to?(:add_issues, @issue.project) &&
+             User.current.allowed_to?(:manage_subtasks, @issue.project)
+        return render_403
+      end
+      unless RedmineParentToChildUpdate.dev_test_tracker_ids.include?(@issue.tracker_id.to_s)
+        return render_dev_test_error("This button is not enabled for #{@issue.tracker.name} in the plugin settings.")
+      end
+
+      dev_test     = RedmineParentToChildUpdate::DevTest
+      project      = @issue.project
+      task_tracker = dev_test.task_tracker(project)
+      unless task_tracker
+        return render_dev_test_error("The #{dev_test::TRACKER_NAME} tracker is not enabled in project #{project.name}.")
+      end
+
+      category_cf = dev_test.category_field(task_tracker, project)
+      unless category_cf
+        return render_dev_test_error("The #{dev_test::CATEGORY_FIELD} field is not enabled for " \
+                                     "#{task_tracker.name} in project #{project.name}.")
+      end
+
+      category_values = dev_test.category_values(category_cf)
+      bad_option = category_values.key(nil)
+      if bad_option
+        return render_dev_test_error("#{bad_option} is not an option of the #{dev_test::CATEGORY_FIELD} field.")
+      end
+
+      fields   = popup_fields_for(task_tracker)
+      existing = {}
+      created  = []
+      error    = nil
+      status   = :unprocessable_entity
+      Issue.transaction do
+        # Lock this issue tree the way Redmine does before adding a subtask. A second click, from
+        # another tab or user, waits here and then finds the tasks this request created.
+        Issue.where(root_id: @issue.root_id || @issue.id).reorder(:id).lock.ids
+
+        existing = dev_test.existing_task_ids(@issue, task_tracker, category_cf, category_values)
+        missing  = dev_test::TASKS.reject { |category, _| existing[category] }
+        if missing.empty?
+          error  = "#{dev_test_task_names(existing)} already exist under #{@issue.tracker.name} ##{@issue.id}."
+          status = :conflict
+        else
+          children = missing.map do |category, label|
+            [label, build_child_from_popup_defaults(task_tracker, "#{label} - #{@issue.subject}"[0, 255], fields,
+                                                    category_cf.id => category_values[category])]
+          end
+          error = dev_test_problems(children.map(&:last), task_tracker)
+          unless error
+            children.each { |_, child| child.save! }
+            created = children
+          end
+        end
+      end
+      return render_dev_test_error(error, status, existing: existing) if error
+
+      message = "Created #{created.map { |label, c| "#{label} ##{c.id}" }.join(' and ')}."
+      message += " #{dev_test_task_names(existing)} already existed." if existing.any?
+      render json: {
+        message:  message,
+        children: created.map { |_, c| { id: c.id, subject: c.subject, url: issue_path(c) } }
+      }, status: :created
+    rescue => e
+      Rails.logger.error("[PCU] auto_create_dev_test error: #{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}")
+      render_dev_test_error(e.message, :internal_server_error)
+    end
+
     private
 
     def find_issue
       @issue = Issue.find(params[:issue_id])
     rescue ActiveRecord::RecordNotFound
       render_404
+    end
+
+    def apply_std_field(issue, key, value)
+      case key.to_s
+      when 'status_id'        then issue.status_id        = value.to_i
+      when 'estimated_hours'  then issue.estimated_hours  = value.to_f
+      when 'start_date'       then issue.start_date       = value
+      when 'due_date'         then issue.due_date         = value
+      when 'done_ratio'       then issue.done_ratio       = value.to_i.clamp(0, 100)
+      when 'description'      then issue.description      = value
+      when 'assigned_to_id'   then issue.assigned_to_id   = value.to_i
+      when 'author_id'        then issue.author_id        = value.to_i
+      when 'priority_id'      then issue.priority_id      = value.to_i
+      when 'category_id'      then issue.category_id      = value.to_i
+      when 'fixed_version_id' then issue.fixed_version_id = value.to_i
+      when 'is_private'       then issue.is_private       = (value == '1')
+      end
+    end
+
+    def render_dev_test_error(message, status = :unprocessable_entity, extra = {})
+      render json: { error: "Development and Testing tasks were not created. #{message}" }.merge(extra),
+             status: status
+    end
+
+    # "Development Task #97678 and Testing Task #97679" for { 'Development' => 97678, ... }
+    def dev_test_task_names(ids_by_category)
+      RedmineParentToChildUpdate::DevTest::TASKS
+        .select { |category, _| ids_by_category[category] }
+        .map { |category, label| "#{label} ##{ids_by_category[category]}" }
+        .join(' and ')
+    end
+
+    # Builds a child exactly as create_child does when the popup is saved unedited.
+    def build_child_from_popup_defaults(tracker, subject, fields, cf_overrides)
+      child = Issue.new(project: @issue.project, tracker: tracker, subject: subject, description: '',
+                        priority: @issue.priority, author_id: User.current.id, parent_id: @issue.id)
+      child.replicate_fields_from_parent(@issue)
+
+      cf_values = {}
+      tracker.custom_fields.where(type: 'IssueCustomField').each do |cf|
+        cf_values[cf.id.to_s] = '' if %w[list enumeration user version].include?(cf.field_format)
+      end
+      fields.each do |f|
+        next if f[:is_extra] || f[:is_readonly] # the popup never submits these
+        value = f[:value].to_s
+        if f[:is_standard]
+          # Nobody types into a popup here, so a required field the popup leaves blank
+          # for Task-level children is taken from the parent instead.
+          if value.blank? && f[:is_required] && NO_INHERIT_STD_KEYS.include?(f[:std_key])
+            value = @issue.send(f[:std_key]).to_s
+          end
+          apply_std_field(child, f[:std_key], value) if value.present?
+        elsif value.present?
+          cf_values[f[:id].to_s] = value
+        end
+      end
+      cf_overrides.each { |cf_id, v| cf_values[cf_id.to_s] = v }
+      child.custom_field_values = cf_values
+      child
+    end
+
+    # nil when every child is valid; otherwise a message naming required fields left blank
+    # (the parent has no value for them) plus any other validation errors.
+    def dev_test_problems(children, tracker)
+      blank_msg = ::I18n.t('activerecord.errors.messages.blank')
+      cf_names  = tracker.custom_fields.map { |cf| cf.name.to_s }.to_set
+      missing   = []
+      other     = []
+      children.each do |child|
+        next if child.valid?
+        child.errors.messages.each do |attr, msgs|
+          name = if attr.to_s == 'base' then nil
+                 elsif cf_names.include?(attr.to_s) then attr.to_s
+                 else Issue.human_attribute_name(attr)
+                 end
+          msgs.each do |msg|
+            if name && msg == blank_msg
+              missing << name
+            else
+              other << [name, msg].compact.join(' ')
+            end
+          end
+        end
+      end
+      return nil if missing.empty? && other.empty?
+
+      parts = []
+      if missing.any?
+        parts << "Fill these required fields in #{@issue.tracker.name} ##{@issue.id} first: #{missing.uniq.join(', ')}."
+      end
+      parts << "#{other.uniq.join('; ')}." if other.any?
+      parts.join(' ')
     end
   end
 end

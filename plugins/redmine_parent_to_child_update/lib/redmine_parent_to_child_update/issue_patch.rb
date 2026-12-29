@@ -2,17 +2,92 @@
 # This module patches the Issue model to support parent-to-child field replication
 
 module RedmineParentToChildUpdate
-  # Used until the admin saves the "auto-open popup" setting; matched by name, case-insensitive.
+  # Used until the admin saves the matching setting; matched by name, case-insensitive.
   DEFAULT_AUTO_POPUP_TRACKERS = ['Change Request', 'User Story', 'Customer Feedback',
                                  'Internal Improvement', 'Bug'].freeze
+  DEFAULT_DEV_TEST_TRACKERS   = ['User Story', 'Bug', 'Internal Improvement', 'Customer Feedback'].freeze
 
   # Tracker IDs (strings) whose newly created top-level issues auto-open the child popup.
   def self.auto_popup_tracker_ids
-    stored = (Setting.plugin_redmine_parent_to_child_update || {})['auto_popup_tracker_ids'] rescue nil
+    tracker_ids_setting('auto_popup_tracker_ids', DEFAULT_AUTO_POPUP_TRACKERS)
+  end
+
+  # Tracker IDs (strings) whose issues show the "Auto create Dev & Test tasks" button.
+  def self.dev_test_tracker_ids
+    tracker_ids_setting('dev_test_tracker_ids', DEFAULT_DEV_TEST_TRACKERS)
+  end
+
+  def self.tracker_ids_setting(key, default_names)
+    stored = (Setting.plugin_redmine_parent_to_child_update || {})[key] rescue nil
     return Array(stored).map(&:to_s).reject(&:blank?) unless stored.nil?
 
-    defaults = DEFAULT_AUTO_POPUP_TRACKERS.map(&:downcase)
+    defaults = default_names.map(&:downcase)
     Tracker.all.select { |t| defaults.include?(t.name.to_s.downcase) }.map { |t| t.id.to_s }
+  end
+
+  # "Auto create Dev & Test tasks" button: one Task per Task Category value under the parent.
+  # Shared by the issue page (button state) and ChildIssuesController (creation).
+  module DevTest
+    TRACKER_NAME   = 'Task'
+    CATEGORY_FIELD = 'Task Category'
+    # [Task Category value, subject prefix]
+    TASKS          = [['Development', 'Development Task'], ['Testing', 'Testing Task']].freeze
+
+    def self.task_tracker(project)
+      project.trackers.detect { |t| t.name.to_s.strip.casecmp?(TRACKER_NAME) }
+    end
+
+    def self.category_field(task_tracker, project)
+      task_tracker.custom_fields.where(type: 'IssueCustomField').detect do |cf|
+        cf.name.to_s.strip.casecmp?(CATEGORY_FIELD) && (cf.is_for_all? || cf.project_ids.include?(project.id))
+      end
+    end
+
+    # { 'Development' => stored value, 'Testing' => stored value }; a value is nil when the
+    # field has no such option.
+    def self.category_values(cf)
+      TASKS.map { |category, _| [category, category_value(cf, category)] }.to_h
+    end
+
+    # The value stored for a category: the list option, the enumeration id, or the plain text.
+    def self.category_value(cf, category)
+      case cf.field_format
+      when 'list'
+        Array(cf.possible_values).map(&:to_s).detect { |v| v.strip.casecmp?(category) }
+      when 'enumeration'
+        cf.enumerations.active.detect { |e| e.name.to_s.strip.casecmp?(category) }&.id&.to_s
+      else
+        category
+      end
+    end
+
+    # Ids of the Tasks already under parent, per category, e.g. { 'Development' => 97678 }.
+    # Any Task with that Task Category counts, whatever its status and however it was created.
+    # The oldest one is reported.
+    def self.existing_task_ids(parent, task_tracker, cf, category_values)
+      task_ids = Issue.where(parent_id: parent.id, tracker_id: task_tracker.id).order(:id).pluck(:id)
+      return {} if task_ids.empty?
+
+      rows = CustomValue.where(customized_type: 'Issue', customized_id: task_ids, custom_field_id: cf.id)
+                        .order(:customized_id).pluck(:customized_id, :value)
+      found = {}
+      category_values.each do |category, value|
+        next if value.blank?
+        row = rows.detect { |_, stored| stored.to_s.strip.casecmp?(value.to_s.strip) }
+        found[category] = row.first if row
+      end
+      found
+    end
+
+    # existing_task_ids for parent's project; {} when the Task tracker or the Task Category
+    # field can't be found (clicking the button then says what is missing).
+    def self.existing_task_ids_for(parent)
+      tracker = task_tracker(parent.project)
+      cf      = tracker && category_field(tracker, parent.project)
+      return {} unless cf
+
+      existing_task_ids(parent, tracker, cf, category_values(cf))
+    end
   end
 
   module IssuePatch

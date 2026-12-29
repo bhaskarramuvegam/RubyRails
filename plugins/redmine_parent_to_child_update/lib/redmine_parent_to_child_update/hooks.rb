@@ -290,6 +290,21 @@ module RedmineParentToChildUpdate
       output << "  margin-right:6px;vertical-align:middle;white-space:nowrap;font-weight:600;"
       output << "  letter-spacing:0.02em;}"
       output << ".pcu-subtask-btn:hover{color:#1d4ed8 !important;text-decoration:underline !important;}"
+      # Greyed "Auto create Dev & Test tasks" button once both tasks exist
+      output << ".pcu-subtask-btn.pcu-off,.pcu-subtask-btn.pcu-off:hover{color:#94a3b8 !important;"
+      output << "  text-decoration:none !important;cursor:not-allowed;}"
+      # Yes / No confirmation, centred in the window (built by pcuConfirm)
+      output << "#pcu-confirm{--pcu-fs:#{_base_fs}px;position:fixed;z-index:100000;left:0;top:0;width:100%;height:100%;"
+      output << "  display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.45);"
+      output << "  font-family:'Inter',system-ui,-apple-system,sans-serif;animation:pcuFadeIn 0.15s ease;}"
+      output << "#pcu-confirm .pcu-confirm-box{background:#fff;border-radius:12px;width:440px;max-width:92%;"
+      output << "  box-shadow:0 20px 50px rgba(15,23,42,0.35);overflow:hidden;}"
+      output << "#pcu-confirm .pcu-confirm-head{padding:14px 20px;font-size:15px;font-weight:700;color:#1e3a8a;"
+      output << "  border-bottom:2px solid #e2e8f0;"
+      output << "  background:linear-gradient(135deg,#{hdr_color1} 0%,#{hdr_color2} 100%);}"
+      output << "#pcu-confirm .pcu-confirm-msg{padding:18px 20px;font-size:14px;line-height:1.55;color:#334155;}"
+      output << "#pcu-confirm .pcu-confirm-foot{padding:12px 20px;display:flex;justify-content:flex-end;gap:8px;"
+      output << "  border-top:2px solid #e2e8f0;background:linear-gradient(135deg,#{_fc1} 0%,#{_fc2} 100%);}"
       output << "</style>"
 
       # Trackers that have children configured → show "Save & Create Child Tracker" button
@@ -378,6 +393,21 @@ module RedmineParentToChildUpdate
 
       output << "var pcuTrackerInfo={#{tracker_has_children_js}};"
       output << "var pcuTrackerNames={#{tracker_names_js}};"
+
+      # "Auto create Dev & Test tasks": tasks this issue already has, for the button state and the
+      # confirmation text. The server checks again when the button is used.
+      dev_test_existing = {}
+      if RedmineParentToChildUpdate.dev_test_tracker_ids.include?(issue.tracker_id.to_s)
+        begin
+          dev_test_existing = RedmineParentToChildUpdate::DevTest.existing_task_ids_for(issue)
+        rescue => e
+          Rails.logger.error("[PCU] Dev & Test lookup failed for ##{issue.id}: #{e.class}: #{e.message}")
+        end
+      end
+      dev_test_parent = "#{issue.tracker.name} ##{issue.id}"
+      output << "var pcuDevTestTasks=#{RedmineParentToChildUpdate::DevTest::TASKS.to_json};"
+      output << "var pcuDevTestExisting=#{dev_test_existing.to_json};"
+      output << "var pcuDevTestParent=#{dev_test_parent.to_json};"
       # Legacy alias — keeps any other code that references this working
       output << "var pcuTrackerHasChildren={};"
       output << "Object.keys(pcuTrackerInfo).forEach(function(k){pcuTrackerHasChildren[k]=pcuTrackerInfo[k].c;});"
@@ -966,16 +996,124 @@ module RedmineParentToChildUpdate
       output << "  try{ if(window.jQuery&&jQuery._data){ var d=jQuery._data(window,'events')||{}; delete d.beforeunload; } }catch(e){}"
       output << "}"
       output << "var _pcuSnackTimer=null;"
-      output << "function pcuShowStatus(msg,bg,color){"
+      output << "function pcuShowStatus(msg,bg,color,border){"
       output << "  var el=document.getElementById('pcu-snackbar');"
       output << "  if(!el) return;"
       output << "  el.textContent=msg;"
       output << "  el.style.background=bg; el.style.color=color;"
-      output << "  el.style.border='1.5px solid '+(color==='#166534'?'#86efac':'#fca5a5');"
+      output << "  el.style.border='1.5px solid '+(border||(color==='#166534'?'#86efac':'#fca5a5'));"
       output << "  el.classList.add('pcu-snack-show');"
       output << "  if(_pcuSnackTimer) clearTimeout(_pcuSnackTimer);"
       # Auto-hide after 4 s (for error/info messages; success redirects before timeout)
       output << "  _pcuSnackTimer=setTimeout(function(){el.classList.remove('pcu-snack-show');},4000);"
+      output << "}"
+
+      # Error alert that stays until the user clicks its close (✕) button
+      output << "function pcuShowStickyAlert(msg){"
+      output << "  var el=document.getElementById('pcu-sticky-alert');"
+      output << "  if(!el){"
+      output << "    el=document.createElement('div'); el.id='pcu-sticky-alert';"
+      output << "    el.style.cssText='position:fixed;bottom:32px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:flex-start;gap:12px;min-width:300px;max-width:560px;padding:13px 14px 13px 20px;border-radius:10px;background:#fef2f2;color:#991b1b;border:1.5px solid #fca5a5;font-size:14px;font-weight:600;line-height:1.45;box-shadow:0 6px 24px rgba(0,0,0,0.18);';"
+      output << "    var txt=document.createElement('span'); txt.style.flex='1'; el.appendChild(txt);"
+      output << "    var x=document.createElement('button'); x.type='button'; x.title='Close'; x.textContent='✕';"
+      output << "    x.style.cssText='border:none;background:none;color:#991b1b;font-size:16px;line-height:1;cursor:pointer;padding:2px 4px;';"
+      output << "    x.addEventListener('click',function(){ el.remove(); });"
+      output << "    el.appendChild(x); document.body.appendChild(el);"
+      output << "  }"
+      output << "  el.firstChild.textContent=msg;"
+      output << "}"
+
+      # Yes / No confirmation centred in the window; onYes runs only when Yes is clicked.
+      # No, Esc and a click outside the box close it.
+      output << "function pcuConfirm(title,msg,onYes){"
+      output << "  var old=document.getElementById('pcu-confirm'); if(old) old.remove();"
+      output << "  var ov=document.createElement('div'); ov.id='pcu-confirm';"
+      output << "  ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true');"
+      output << "  var box=document.createElement('div'); box.className='pcu-confirm-box';"
+      output << "  var head=document.createElement('div'); head.className='pcu-confirm-head'; head.textContent=title;"
+      output << "  var body=document.createElement('div'); body.className='pcu-confirm-msg'; body.textContent=msg;"
+      output << "  var foot=document.createElement('div'); foot.className='pcu-confirm-foot';"
+      output << "  var no=document.createElement('button'); no.type='button'; no.className='pcu-btn pcu-btn-close'; no.textContent='No';"
+      output << "  var yes=document.createElement('button'); yes.type='button'; yes.className='pcu-btn pcu-btn-save'; yes.textContent='Yes';"
+      output << "  foot.appendChild(no); foot.appendChild(yes);"
+      output << "  box.appendChild(head); box.appendChild(body); box.appendChild(foot); ov.appendChild(box);"
+      output << "  function onKey(e){ if(e.key==='Escape'||e.keyCode===27){ e.preventDefault(); close(); } }"
+      output << "  function close(){ document.removeEventListener('keydown',onKey,true); ov.remove(); }"
+      output << "  no.addEventListener('click',close);"
+      output << "  ov.addEventListener('click',function(e){ if(e.target===ov) close(); });"
+      output << "  yes.addEventListener('click',function(){ close(); onYes(); });"
+      output << "  document.addEventListener('keydown',onKey,true);"
+      output << "  document.body.appendChild(ov);"
+      output << "  yes.focus();"
+      output << "}"
+
+      # Dev & Test tasks this issue doesn't have yet: [[category, name], ...]
+      output << "function pcuDevTestMissing(){"
+      output << "  return pcuDevTestTasks.filter(function(t){ return !pcuDevTestExisting[t[0]]; });"
+      output << "}"
+      # 'Development Task #97678 and Testing Task #97679' for the ones it already has
+      output << "function pcuDevTestExistingNames(){"
+      output << "  return pcuDevTestTasks.filter(function(t){ return pcuDevTestExisting[t[0]]; })"
+      output << "    .map(function(t){ return t[1]+' #'+pcuDevTestExisting[t[0]]; }).join(' and ');"
+      output << "}"
+      # Greys the button out once every task exists
+      output << "function pcuDevTestRefresh(btn){"
+      output << "  var done=pcuDevTestMissing().length===0;"
+      output << "  btn.classList.toggle('pcu-off',done);"
+      output << "  btn.setAttribute('aria-disabled',done?'true':'false');"
+      output << "  btn.title=done?pcuDevTestExistingNames()+' already exist.'"
+      output << "               :'Create a Development Task and a Testing Task filled from this tracker';"
+      output << "}"
+      # Button click: explain if everything exists, otherwise ask Yes / No first
+      output << "function pcuDevTestClick(parentId,btn){"
+      output << "  if(btn.dataset.busy) return;"
+      output << "  var missing=pcuDevTestMissing();"
+      output << "  if(!missing.length){"
+      output << "    pcuShowStatus(pcuDevTestExistingNames()+' already exist for '+pcuDevTestParent+'.','#eff6ff','#1e40af','#93c5fd');"
+      output << "    return;"
+      output << "  }"
+      output << "  var have=pcuDevTestTasks.length-missing.length;"
+      output << "  var msg=(have?pcuDevTestExistingNames()+(have>1?' already exist. ':' already exists. '):'')"
+      output << "    +'Proceed to create the '+missing.map(function(t){ return t[1]; }).join(' and ')"
+      output << "    +' under '+pcuDevTestParent+'?';"
+      output << "  pcuConfirm('Auto create Dev & Test tasks',msg,function(){ pcuAutoDevTest(parentId,btn); });"
+      output << "}"
+
+      # Creates the missing Dev & Test tasks server-side (after Yes in pcuConfirm)
+      output << "function pcuAutoDevTest(parentId,btn){"
+      output << "  if(btn.dataset.busy) return;"
+      output << "  var token=pcuCsrfToken();"
+      output << "  if(!token){ pcuShowStickyAlert('Security token not found. Please reload the page.'); return; }"
+      output << "  var old=document.getElementById('pcu-sticky-alert'); if(old) old.remove();"
+      output << "  var label=btn.textContent;"
+      output << "  btn.dataset.busy='1'; btn.textContent='CREATING DEV & TEST TASKS...';"
+      output << "  btn.style.pointerEvents='none'; btn.style.opacity='0.6';"
+      output << "  fetch('/redmine_parent_to_child_update/child_issues/auto_dev_test/'+parentId,{"
+      output << "    method:'POST',"
+      output << "    headers:{'X-CSRF-Token':token,'X-Requested-With':'XMLHttpRequest','Accept':'application/json'},"
+      output << "    credentials:'same-origin'"
+      output << "  }).then(function(r){"
+      output << "    return r.text().then(function(t){"
+      output << "      var j=null; try{ j=JSON.parse(t); }catch(e){}"
+      output << "      if(r.ok&&j&&!j.error) return j;"
+      output << "      var err=new Error((j&&j.error)||(r.status===403"
+      output << "        ?'You are not allowed to create subtasks in this project.'"
+      output << "        :'Development and Testing tasks were not created (server error '+r.status+').'));"
+      # The server's own list of tasks that already exist (e.g. created from another tab)
+      output << "      if(j&&j.existing) err.existing=j.existing;"
+      output << "      throw err;"
+      output << "    });"
+      output << "  }).then(function(json){"
+      # busy stays set, so the button can't be clicked again before the reload
+      output << "    pcuShowStatus(json.message||'Development and Testing tasks created.','#f0fdf4','#166534');"
+      output << "    setTimeout(function(){ pcuClearBeforeUnload(); window.location.reload(); },1200);"
+      output << "  }).catch(function(err){"
+      output << "    if(err.existing) pcuDevTestExisting=err.existing;"
+      output << "    pcuShowStickyAlert(err.message);"
+      output << "    delete btn.dataset.busy; btn.textContent=label;"
+      output << "    btn.style.pointerEvents=''; btn.style.opacity='';"
+      output << "    pcuDevTestRefresh(btn);"
+      output << "  });"
       output << "}"
 
       # Inject ➕ Create Child button immediately before Redmine's + ADD subtask link
@@ -1017,6 +1155,16 @@ module RedmineParentToChildUpdate
       output << "  });"
       output << "  addLink.parentNode.insertBefore(btn,addLink);
       addLink.style.display='none';"
+      if RedmineParentToChildUpdate.dev_test_tracker_ids.include?(issue.tracker_id.to_s)
+        output << "  var dt=document.createElement('a');"
+        output << "  dt.id='pcu-devtest-btn-'+issueId;"
+        output << "  dt.href='#';"
+        output << "  dt.className='pcu-subtask-btn';"
+        output << "  dt.textContent='AUTO CREATE DEV & TEST TASKS';"
+        output << "  dt.addEventListener('click',function(e){ e.preventDefault(); pcuDevTestClick(issueId,dt); });"
+        output << "  btn.parentNode.insertBefore(dt,btn);"
+        output << "  pcuDevTestRefresh(dt);"
+      end
       # Make the parent container always visible (Redmine hides it until hover)
       output << "  var container=addLink.parentNode;"
       output << "  while(container&&container!==document.body){"
