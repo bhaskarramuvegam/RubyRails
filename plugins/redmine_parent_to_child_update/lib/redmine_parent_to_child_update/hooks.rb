@@ -464,6 +464,10 @@ module RedmineParentToChildUpdate
         output << "  if(saveBtn) saveBtn.textContent='Save';"
         output << "  if(closeBtn) closeBtn.textContent='Cancel';"
       end
+      # Creating a User Story: the save button becomes "Save & Close" and the popup does not
+      # reopen after the save (other child types keep reopening until the user closes it)
+      output << "  var closeAfter=(pcuTrackerNames[tid]||'').trim().toLowerCase()==='user story';"
+      output << "  if(saveBtn){ saveBtn.dataset.closeAfter=closeAfter?'1':''; if(closeAfter) saveBtn.textContent='Save & Close'; }"
       output << "  pcuLoadRequiredFields(parentId);"
       output << "}"
 
@@ -844,7 +848,8 @@ module RedmineParentToChildUpdate
       output << "  }).catch(function(err){ if(err&&err.name==='AbortError') return; pcuShowStatus('Field load failed: '+err.message,'#fdecea','#c62828'); });"
       output << "}"
 
-      # Submit: withChain=true → Save & Create Child Tracker; false → Save Tracker only
+      # Submit: withChain=true → Save & Create Child Tracker; false → Save Tracker / Save & Close
+      # (Save & Close is the label when the child is a User Story; see pcuOnTrackerChange)
       # Image paste into Description: keep the pasted files, insert an inline reference,
       # and send them as attachments on save (they are matched to the reference by filename).
       md_fmt = %w[markdown common_mark].include?(Setting.text_formatting.to_s)
@@ -927,6 +932,9 @@ module RedmineParentToChildUpdate
       output << "  data.append('tracker_id',tracker);"
       output << "  data.append('subject',subject);"
       output << "  data.append('skip_chain',withChain?'0':'1');"
+      # "Save & Close": ask the server not to reopen the popup after the reload
+      output << "  var closeAfter=!withChain&&saveBtn.dataset.closeAfter==='1';"
+      output << "  if(closeAfter) data.append('close_popup','1');"
       output << "  pcuSelectedFiles.forEach(function(f,fi){"
       output << "    data.append('attachments['+fi+'][file]',f);"
       output << "    data.append('attachments['+fi+'][filename]',f.name);"
@@ -974,6 +982,7 @@ module RedmineParentToChildUpdate
       output << "        window.location.href=json.redirect_to;"
       output << "      },500);"
       output << "    } else {"
+      output << "      if(closeAfter) document.getElementById('pcu-child-modal').style.display='none';"
       output << "      pcuShowStatus('Tracker created successfully!','#f0fdf4','#166534');"
       output << "      setTimeout(function(){"
       output << "        pcuClearBeforeUnload();"

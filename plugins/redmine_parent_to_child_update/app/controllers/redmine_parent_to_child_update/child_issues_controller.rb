@@ -673,8 +673,11 @@ module RedmineParentToChildUpdate
           }, status: :created
         else
           # Reopen the popup on the parent's page after the reload so several children can
-          # be added in a row. The user ends the loop by closing the popup.
-          session[:redmine_parent_to_child_show_prompt_for] = @issue.id
+          # be added in a row. The user ends the loop by closing the popup, or with
+          # "Save & Close" (close_popup=1, the save button when creating a User Story).
+          unless params[:close_popup].to_s == '1'
+            session[:redmine_parent_to_child_show_prompt_for] = @issue.id
+          end
           render json: {
             children: created_children.map { |c| { id: c.id, subject: c.subject, url: issue_path(c) } }
           }, status: :created
