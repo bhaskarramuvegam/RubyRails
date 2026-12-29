@@ -301,11 +301,13 @@ function pcuResetFooterColor() {
   <div class="pcu-box-body">
     <p style="margin:0 0 10px;font-size:13px;color:#555;">
       Issues of a ticked tracker get an <em>Auto create Dev &amp; Test tasks</em> button in their
-      Subtasks section. After a Yes / No confirmation it creates two <strong>Task</strong> subtasks:
-      <em>Development Task</em> (Task Category = Development) and <em>Testing Task</em>
-      (Task Category = Testing). Other fields are filled from the parent the same way as in the popup.
-      Each is created only once per issue: if a Task with that Task Category already exists under
-      the issue, it is skipped, and the button is greyed out once both exist.
+      Subtasks section. It opens a popup where the user ticks which <strong>Task</strong> subtasks
+      to create: <em>A&amp;D Task</em> (Task Category = A&amp;D), <em>Development Task</em>
+      (Development) and <em>Testing Task</em> (Testing). Other fields are filled from the parent the
+      same way as in the child popup. Each is created only once per issue: a task whose Task Category
+      already has a Task under the issue is greyed out, and so is the button once all three exist.
+      If User Story is ticked here, the same popup also opens after <em>Save &amp; Close</em> when a
+      User Story is created in the child popup.
     </p>
     <%# Keeps the key present when every box is unticked, so "none" is saved instead of the defaults %>
     <%= hidden_field_tag 'settings[dev_test_tracker_ids][]', '', id: nil %>

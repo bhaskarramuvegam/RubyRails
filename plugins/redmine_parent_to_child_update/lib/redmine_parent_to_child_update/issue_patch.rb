@@ -25,13 +25,22 @@ module RedmineParentToChildUpdate
     Tracker.all.select { |t| defaults.include?(t.name.to_s.downcase) }.map { |t| t.id.to_s }
   end
 
-  # "Auto create Dev & Test tasks" button: one Task per Task Category value under the parent.
-  # Shared by the issue page (button state) and ChildIssuesController (creation).
+  # "Auto create Dev & Test tasks": the user ticks which Tasks to create under the parent, one per
+  # Task Category value. Shared by the issue page (checkbox popup, button state) and
+  # ChildIssuesController (creation).
   module DevTest
     TRACKER_NAME   = 'Task'
     CATEGORY_FIELD = 'Task Category'
-    # [Task Category value, subject prefix]
-    TASKS          = [['Development', 'Development Task'], ['Testing', 'Testing Task']].freeze
+    # [Task Category, subject prefix, Task Category option names that count as it]
+    TASKS = [
+      ['A&D',         'A&D Task',         ['A&D', 'Analysis & Design', 'Analysis and Design']],
+      ['Development', 'Development Task', ['Development']],
+      ['Testing',     'Testing Task',     ['Testing']]
+    ].freeze
+
+    def self.categories
+      TASKS.map(&:first)
+    end
 
     def self.task_tracker(project)
       project.trackers.detect { |t| t.name.to_s.strip.casecmp?(TRACKER_NAME) }
@@ -43,22 +52,28 @@ module RedmineParentToChildUpdate
       end
     end
 
-    # { 'Development' => stored value, 'Testing' => stored value }; a value is nil when the
-    # field has no such option.
+    # { 'A&D' => stored value, 'Development' => ..., 'Testing' => ... }; a value is nil when the
+    # field has no option for that category.
     def self.category_values(cf)
-      TASKS.map { |category, _| [category, category_value(cf, category)] }.to_h
+      TASKS.map { |category, _, names| [category, category_value(cf, category, names)] }.to_h
     end
 
-    # The value stored for a category: the list option, the enumeration id, or the plain text.
-    def self.category_value(cf, category)
+    # The value stored for a category: the matching list option, the enumeration id, or the
+    # category itself for a text field. Matching ignores case and spaces ("A & D" = "A&D").
+    def self.category_value(cf, category, names)
+      wanted = names.map { |n| squash(n) }
       case cf.field_format
       when 'list'
-        Array(cf.possible_values).map(&:to_s).detect { |v| v.strip.casecmp?(category) }
+        Array(cf.possible_values).map(&:to_s).detect { |v| wanted.include?(squash(v)) }
       when 'enumeration'
-        cf.enumerations.active.detect { |e| e.name.to_s.strip.casecmp?(category) }&.id&.to_s
+        cf.enumerations.active.detect { |e| wanted.include?(squash(e.name)) }&.id&.to_s
       else
         category
       end
+    end
+
+    def self.squash(name)
+      name.to_s.downcase.gsub(/\s+/, '')
     end
 
     # Ids of the Tasks already under parent, per category, e.g. { 'Development' => 97678 }.
@@ -79,14 +94,21 @@ module RedmineParentToChildUpdate
       found
     end
 
-    # existing_task_ids for parent's project; {} when the Task tracker or the Task Category
-    # field can't be found (clicking the button then says what is missing).
-    def self.existing_task_ids_for(parent)
+    # For the issue page: every task, with ok: false when the Task Category field has no option
+    # for it, and (when with_existing) the tasks parent already has. When the Task tracker or the
+    # field can't be found, every task shows as ok and the server says what is missing on use.
+    def self.page_state(parent, with_existing)
       tracker = task_tracker(parent.project)
       cf      = tracker && category_field(tracker, parent.project)
-      return {} unless cf
+      values  = cf ? category_values(cf) : {}
+      {
+        tasks:    TASKS.map { |category, label, _| { c: category, n: label, ok: cf.nil? || !values[category].nil? } },
+        existing: cf && with_existing ? existing_task_ids(parent, tracker, cf, values) : {}
+      }
+    end
 
-      existing_task_ids(parent, tracker, cf, category_values(cf))
+    def self.default_page_state
+      { tasks: TASKS.map { |category, label, _| { c: category, n: label, ok: true } }, existing: {} }
     end
   end
 

@@ -703,11 +703,11 @@ module RedmineParentToChildUpdate
       } }
     end
 
-    # "Auto create Dev & Test tasks" button: creates a Development Task and a Testing Task under
-    # @issue without the popup, filled as if the popup were saved with its pre-filled values.
-    # Each is created only once per parent: a category that already has a Task is skipped, and
-    # nothing is created when both have one. What is created is validated before saving, so a
-    # validation error never leaves one task without the other.
+    # "Auto create Dev & Test tasks": creates the Tasks ticked in the checkbox popup under @issue
+    # (tasks[] = Task Category values from DevTest::TASKS), filled as if the child popup were
+    # saved with its pre-filled values. Each is created only once per parent: a ticked task that
+    # already exists is skipped. Everything is validated before saving, so a validation error
+    # never leaves some ticked tasks created and others not.
     def auto_create_dev_test
       return render_404 unless @issue
       unless User.current.allowed_to?(:add_issues, @issue.project) &&
@@ -718,7 +718,11 @@ module RedmineParentToChildUpdate
         return render_dev_test_error("This button is not enabled for #{@issue.tracker.name} in the plugin settings.")
       end
 
-      dev_test     = RedmineParentToChildUpdate::DevTest
+      dev_test  = RedmineParentToChildUpdate::DevTest
+      requested = Array(params[:tasks]).map(&:to_s)
+      selected  = dev_test.categories.select { |category| requested.include?(category) }
+      return render_dev_test_error('Tick at least one task to create.') if selected.empty?
+
       project      = @issue.project
       task_tracker = dev_test.task_tracker(project)
       unless task_tracker
@@ -732,9 +736,9 @@ module RedmineParentToChildUpdate
       end
 
       category_values = dev_test.category_values(category_cf)
-      bad_option = category_values.key(nil)
-      if bad_option
-        return render_dev_test_error("#{bad_option} is not an option of the #{dev_test::CATEGORY_FIELD} field.")
+      no_option = selected.select { |category| category_values[category].nil? }
+      if no_option.any?
+        return render_dev_test_error("The #{dev_test::CATEGORY_FIELD} field has no #{dev_test_sentence(no_option)} option.")
       end
 
       fields   = popup_fields_for(task_tracker)
@@ -748,9 +752,10 @@ module RedmineParentToChildUpdate
         Issue.where(root_id: @issue.root_id || @issue.id).reorder(:id).lock.ids
 
         existing = dev_test.existing_task_ids(@issue, task_tracker, category_cf, category_values)
-        missing  = dev_test::TASKS.reject { |category, _| existing[category] }
+        missing  = dev_test::TASKS.select { |category, _| selected.include?(category) && !existing[category] }
         if missing.empty?
-          error  = "#{dev_test_task_names(existing)} already exist under #{@issue.tracker.name} ##{@issue.id}."
+          error  = "#{dev_test_task_names(existing.slice(*selected))} already " \
+                   "#{selected.size > 1 ? 'exist' : 'exists'} under #{@issue.tracker.name} ##{@issue.id}."
           status = :conflict
         else
           children = missing.map do |category, label|
@@ -766,8 +771,9 @@ module RedmineParentToChildUpdate
       end
       return render_dev_test_error(error, status, existing: existing) if error
 
-      message = "Created #{created.map { |label, c| "#{label} ##{c.id}" }.join(' and ')}."
-      message += " #{dev_test_task_names(existing)} already existed." if existing.any?
+      skipped = existing.slice(*selected)
+      message = "Created #{dev_test_sentence(created.map { |label, c| "#{label} ##{c.id}" })}."
+      message += " #{dev_test_task_names(skipped)} already existed." if skipped.any?
       render json: {
         message:  message,
         children: created.map { |_, c| { id: c.id, subject: c.subject, url: issue_path(c) } }
@@ -803,16 +809,20 @@ module RedmineParentToChildUpdate
     end
 
     def render_dev_test_error(message, status = :unprocessable_entity, extra = {})
-      render json: { error: "Development and Testing tasks were not created. #{message}" }.merge(extra),
-             status: status
+      render json: { error: "No tasks were created. #{message}" }.merge(extra), status: status
     end
 
-    # "Development Task #97678 and Testing Task #97679" for { 'Development' => 97678, ... }
+    # "A&D Task #97677, Development Task #97678 and Testing Task #97679" for
+    # { 'A&D' => 97677, 'Development' => 97678, 'Testing' => 97679 }
     def dev_test_task_names(ids_by_category)
-      RedmineParentToChildUpdate::DevTest::TASKS
-        .select { |category, _| ids_by_category[category] }
-        .map { |category, label| "#{label} ##{ids_by_category[category]}" }
-        .join(' and ')
+      dev_test_sentence(RedmineParentToChildUpdate::DevTest::TASKS
+                          .select { |category, _| ids_by_category[category] }
+                          .map { |category, label| "#{label} ##{ids_by_category[category]}" })
+    end
+
+    # "a", "a and b", "a, b and c" (English whatever the user's language, like the other messages)
+    def dev_test_sentence(items)
+      items.to_sentence(words_connector: ', ', two_words_connector: ' and ', last_word_connector: ' and ')
     end
 
     # Builds a child exactly as create_child does when the popup is saved unedited.
