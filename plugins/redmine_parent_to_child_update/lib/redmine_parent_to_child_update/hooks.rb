@@ -259,10 +259,10 @@ module RedmineParentToChildUpdate
       output << ".pcu-files-row{margin-top:14px;padding:12px 0 0;border-top:1px solid #f1f5f9;}"
       output << ".pcu-files-row label{color:#374151;font-size:var(--pcu-fs-sm);font-weight:500;margin-bottom:6px;display:block;}"
       output << ".pcu-files-row input[type=file]{font-size:var(--pcu-fs-sm);color:#475569;}"
-      # Footer — color from settings
+      # Footer — color from settings; buttons on the right
       output << ".pcu-modal-footer{"
       output << "  padding:14px 24px;border-top:2px solid #e2e8f0;"
-      output << "  display:flex;gap:8px;flex-wrap:wrap;align-items:center;"
+      output << "  display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;"
       output << "  background:linear-gradient(135deg,#{_fc1} 0%,#{_fc2} 100%);border-radius:0 0 12px 12px;}"
       # Buttons — base
       output << ".pcu-btn{"
@@ -1314,6 +1314,42 @@ module RedmineParentToChildUpdate
 
       output << "</script>"
       output.html_safe
+    end
+
+    # ─── 4. EVERY PAGE: PROJECT TREES WITH CHECKBOXES ─────────────────────────
+    # Wherever Redmine lists projects as a tree of checkboxes (the "Projects" box of custom fields
+    # and trackers, the projects of "For any event on the selected projects only" in email
+    # notifications, ...), ticking a project ticks all of its subprojects and unticking it unticks
+    # them. Subprojects can still be changed one by one afterwards; disabled boxes are left alone.
+    # Those trees all come from Redmine's render_project_nested_lists
+    # (ul.projects > li > div with the project's checkbox, then the subprojects' ul). The listener
+    # sits on the document, so trees in dialogs loaded later work too. Off when the plugin is
+    # disabled in its settings.
+    def view_layouts_base_html_head(context = {})
+      settings = Setting.plugin_redmine_parent_to_child_update rescue nil
+      return '' if settings && settings['enabled'] == '0'
+
+      <<~'HTML'.html_safe
+        <script>
+        (function(){
+          if (window.pcuProjectTreeCascade) return;
+          window.pcuProjectTreeCascade = true;
+          document.addEventListener('change', function(e){
+            var box = e.target;
+            if (!box || box.type !== 'checkbox' || !box.closest) return;
+            var li = box.closest('ul.projects li');
+            if (!li || !li.firstElementChild || !li.firstElementChild.contains(box)) return;
+            for (var i = 0; i < li.children.length; i++) {
+              if (li.children[i].tagName !== 'UL') continue;
+              var subs = li.children[i].querySelectorAll('input[type=checkbox]');
+              for (var j = 0; j < subs.length; j++) {
+                if (!subs[j].disabled) subs[j].checked = box.checked;
+              }
+            }
+          });
+        })();
+        </script>
+      HTML
     end
 
     private
