@@ -302,6 +302,13 @@ module RedmineParentToChildUpdate
       output << "#pcu-confirm .pcu-confirm-head{padding:14px 20px;font-size:15px;font-weight:700;color:#1e3a8a;"
       output << "  border-bottom:2px solid #e2e8f0;"
       output << "  background:linear-gradient(135deg,#{hdr_color1} 0%,#{hdr_color2} 100%);}"
+      # Header with the robot logo, a thin divider and the title ("Auto Create Tasks" popup)
+      output << "#pcu-confirm .pcu-confirm-head.pcu-head-logo{display:flex;align-items:center;gap:12px;"
+      output << "  padding:8px 20px;font-size:16px;}"
+      output << "#pcu-confirm .pcu-head-logo-img{display:block;flex:none;width:46px;height:46px;max-width:none;"
+      output << "  margin:0;padding:0;border:0;background:none;box-shadow:none;object-fit:contain;}"
+      output << "#pcu-confirm .pcu-head-sep{display:block;flex:none;width:2px;height:28px;border-radius:1px;"
+      output << "  background:#94a3b8;}"
       output << "#pcu-confirm .pcu-confirm-msg{padding:18px 20px;font-size:14px;line-height:1.55;color:#334155;}"
       output << "#pcu-confirm .pcu-confirm-foot{padding:12px 20px;display:flex;justify-content:flex-end;gap:8px;"
       output << "  border-top:2px solid #e2e8f0;background:linear-gradient(135deg,#{_fc1} 0%,#{_fc2} 100%);}"
@@ -410,12 +417,27 @@ module RedmineParentToChildUpdate
       # The server checks everything again on use.
       dev_test_ids    = RedmineParentToChildUpdate.dev_test_tracker_ids
       dev_test_button = dev_test_ids.include?(issue.tracker_id.to_s)
+      dev_test_popup  = dev_test_button || trackers.any? { |t| dev_test_ids.include?(t.id.to_s) }
       dev_test_state  = RedmineParentToChildUpdate::DevTest.default_page_state
-      if dev_test_button || trackers.any? { |t| dev_test_ids.include?(t.id.to_s) }
+      if dev_test_popup
         begin
           dev_test_state = RedmineParentToChildUpdate::DevTest.page_state(issue, dev_test_button)
         rescue => e
           Rails.logger.error("[PCU] Dev & Test lookup failed for ##{issue.id}: #{e.class}: #{e.message}")
+        end
+      end
+      # Robot logo in that popup's header (assets/images/auto_create_tasks_logo.webp). The page's own
+      # image_tag builds the URL, so it is right on any Redmine version; if that fails the popup
+      # just shows the title without the logo.
+      auto_logo_html = ''
+      hook_view = context[:hook_caller]
+      if dev_test_popup && hook_view.respond_to?(:image_tag)
+        begin
+          auto_logo_html = hook_view.image_tag('auto_create_tasks_logo.webp',
+                                               plugin: 'redmine_parent_to_child_update',
+                                               alt: '', class: 'pcu-head-logo-img').to_str
+        rescue => e
+          Rails.logger.error("[PCU] Auto create tasks logo failed: #{e.class}: #{e.message}")
         end
       end
       dev_test_parent = "#{issue.tracker.name} ##{issue.id}"
@@ -424,6 +446,7 @@ module RedmineParentToChildUpdate
       output << "var pcuDevTestParent=#{dev_test_parent.to_json};"
       output << "var pcuDevTestTrackerIds=#{dev_test_ids.to_json};"
       output << "var pcuDevTestField=#{RedmineParentToChildUpdate::DevTest::CATEGORY_FIELD.to_json};"
+      output << "var pcuAutoLogo=#{auto_logo_html.to_json};"
       # Legacy alias — keeps any other code that references this working
       output << "var pcuTrackerHasChildren={};"
       output << "Object.keys(pcuTrackerInfo).forEach(function(k){pcuTrackerHasChildren[k]=pcuTrackerInfo[k].c;});"
@@ -1062,13 +1085,22 @@ module RedmineParentToChildUpdate
       output << "function pcuJoin(a){ return a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1]; }"
 
       # Yes / No popup centred in the window. content is text or a DOM node. onYes runs on Yes;
-      # onNo (optional) on No, Esc or a click outside the box. Returns the Yes button.
-      output << "function pcuDialog(title,content,onYes,onNo){"
+      # onNo (optional) on No, Esc or a click outside the box. logo (optional) is an <img> tag shown
+      # before the title behind a thin divider; both go if the image fails to load.
+      # Returns the Yes button.
+      output << "function pcuDialog(title,content,onYes,onNo,logo){"
       output << "  var old=document.getElementById('pcu-confirm'); if(old) old.remove();"
       output << "  var ov=document.createElement('div'); ov.id='pcu-confirm';"
       output << "  ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true');"
       output << "  var box=document.createElement('div'); box.className='pcu-confirm-box';"
-      output << "  var head=document.createElement('div'); head.className='pcu-confirm-head'; head.textContent=title;"
+      output << "  var head=document.createElement('div'); head.className='pcu-confirm-head';"
+      output << "  if(logo){"
+      output << "    head.className+=' pcu-head-logo'; head.innerHTML=logo;"
+      output << "    var sep=document.createElement('span'); sep.className='pcu-head-sep'; head.appendChild(sep);"
+      output << "    var ht=document.createElement('span'); ht.textContent=title; head.appendChild(ht);"
+      output << "    var im=head.querySelector('img');"
+      output << "    if(im) im.addEventListener('error',function(){ head.classList.remove('pcu-head-logo'); im.remove(); sep.remove(); });"
+      output << "  } else { head.textContent=title; }"
       output << "  var body=document.createElement('div'); body.className='pcu-confirm-msg';"
       output << "  if(typeof content==='string') body.textContent=content; else body.appendChild(content);"
       output << "  var foot=document.createElement('div'); foot.className='pcu-confirm-foot';"
@@ -1125,9 +1157,9 @@ module RedmineParentToChildUpdate
       output << "    list.appendChild(row);"
       output << "  });"
       output << "  wrap.appendChild(q); wrap.appendChild(list);"
-      output << "  var yes=pcuDialog('Auto create tasks',wrap,function(){"
+      output << "  var yes=pcuDialog('Auto Create Tasks',wrap,function(){"
       output << "    onYes(boxes.filter(function(b){ return b.checked; }).map(function(b){ return b.value; }));"
-      output << "  },onNo);"
+      output << "  },onNo,pcuAutoLogo);"
       output << "  function sync(){ yes.disabled=!boxes.some(function(b){ return b.checked; }); }"
       output << "  boxes.forEach(function(b){ b.addEventListener('change',sync); });"
       output << "  sync();"
