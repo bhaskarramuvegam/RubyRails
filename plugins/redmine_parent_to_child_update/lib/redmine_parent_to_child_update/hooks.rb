@@ -290,10 +290,10 @@ module RedmineParentToChildUpdate
       output << "  margin-right:6px;vertical-align:middle;white-space:nowrap;font-weight:600;"
       output << "  letter-spacing:0.02em;}"
       output << ".pcu-subtask-btn:hover{color:#1d4ed8 !important;text-decoration:underline !important;}"
-      # Greyed "Auto create Dev & Test tasks" button once both tasks exist
+      # Greyed "Auto create tasks" button once every task exists
       output << ".pcu-subtask-btn.pcu-off,.pcu-subtask-btn.pcu-off:hover{color:#94a3b8 !important;"
       output << "  text-decoration:none !important;cursor:not-allowed;}"
-      # Yes / No confirmation, centred in the window (built by pcuConfirm)
+      # Yes / No popup, centred in the window (built by pcuDialog)
       output << "#pcu-confirm{--pcu-fs:#{_base_fs}px;position:fixed;z-index:100000;left:0;top:0;width:100%;height:100%;"
       output << "  display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.45);"
       output << "  font-family:'Inter',system-ui,-apple-system,sans-serif;animation:pcuFadeIn 0.15s ease;}"
@@ -1125,7 +1125,7 @@ module RedmineParentToChildUpdate
       output << "    list.appendChild(row);"
       output << "  });"
       output << "  wrap.appendChild(q); wrap.appendChild(list);"
-      output << "  var yes=pcuDialog('Auto create Dev & Test tasks',wrap,function(){"
+      output << "  var yes=pcuDialog('Auto create tasks',wrap,function(){"
       output << "    onYes(boxes.filter(function(b){ return b.checked; }).map(function(b){ return b.value; }));"
       output << "  },onNo);"
       output << "  function sync(){ yes.disabled=!boxes.some(function(b){ return b.checked; }); }"
@@ -1231,7 +1231,7 @@ module RedmineParentToChildUpdate
         output << "  dt.id='pcu-devtest-btn-'+issueId;"
         output << "  dt.href='#';"
         output << "  dt.className='pcu-subtask-btn';"
-        output << "  dt.textContent='AUTO CREATE DEV & TEST TASKS';"
+        output << "  dt.textContent='AUTO CREATE TASKS';"
         output << "  dt.addEventListener('click',function(e){ e.preventDefault(); pcuDevTestClick(issueId,dt); });"
         output << "  btn.parentNode.insertBefore(dt,btn);"
         output << "  pcuDevTestRefresh(dt);"
