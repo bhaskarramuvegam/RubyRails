@@ -48,6 +48,13 @@ Redmine::Plugin.register :redmine_parent_to_child_update do
     'popup_font_size' => '12.5',
     # Popup footer gradient: two hex colors separated by comma (start, end)
     'popup_footer_color' => '#f8fafc,#eff6ff',
+    # Parent issue name in the Create Child popup's description line: color, bold / italic
+    # ('1' / '0'), size in px and font name ('' = same as the popup text)
+    'popup_parent_name_color' => '#15803d',
+    'popup_parent_name_bold' => '0',
+    'popup_parent_name_italic' => '0',
+    'popup_parent_name_size' => '',
+    'popup_parent_name_font' => '',
     # Tracker names (one per line) for which the Sprint field is hidden in the popup.
     # Scrum Master group members still see Sprint on all other trackers.
     'sprint_hidden_trackers' => "Change Request\nUser Story"

@@ -25,6 +25,38 @@ module RedmineParentToChildUpdate
     Tracker.all.select { |t| defaults.include?(t.name.to_s.downcase) }.map { |t| t.id.to_s }
   end
 
+  # Parent issue name in the Create Child popup ("Create a child tracker under <name>"), styled from
+  # Settings → General. Only these sizes and fonts are ever written into the page.
+  PARENT_NAME_DEFAULT_COLOR = '#15803d'.freeze
+  PARENT_NAME_SIZES = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24].freeze
+  PARENT_NAME_FONTS = {
+    'Arial'           => 'Arial, Helvetica, sans-serif',
+    'Calibri'         => 'Calibri, Carlito, sans-serif',
+    'Courier New'     => "'Courier New', Courier, monospace",
+    'Georgia'         => 'Georgia, serif',
+    'Segoe UI'        => "'Segoe UI', Tahoma, sans-serif",
+    'Tahoma'          => 'Tahoma, Geneva, sans-serif',
+    'Times New Roman' => "'Times New Roman', Times, serif",
+    'Trebuchet MS'    => "'Trebuchet MS', Helvetica, sans-serif",
+    'Verdana'         => 'Verdana, Geneva, sans-serif'
+  }.freeze
+
+  # CSS declarations for that name. Missing or invalid settings fall back to the defaults: green,
+  # not bold, not italic, and the popup's own size and font.
+  def self.parent_name_css(cfg)
+    cfg ||= {}
+    color = cfg['popup_parent_name_color'].to_s
+    color = PARENT_NAME_DEFAULT_COLOR unless color.match?(/\A#[0-9a-fA-F]{6}\z/)
+    css = +"color:#{color};"
+    css << "font-weight:#{cfg['popup_parent_name_bold'].to_s == '1' ? 700 : 400};"
+    css << "font-style:#{cfg['popup_parent_name_italic'].to_s == '1' ? 'italic' : 'normal'};"
+    size = cfg['popup_parent_name_size'].to_s
+    css << "font-size:#{size}px;" if PARENT_NAME_SIZES.map(&:to_s).include?(size)
+    font = PARENT_NAME_FONTS[cfg['popup_parent_name_font'].to_s]
+    css << "font-family:#{font};" if font
+    css
+  end
+
   # "Auto create Dev & Test tasks": the user ticks which Tasks to create under the parent, one per
   # Task Category value. Shared by the issue page (checkbox popup, button state) and
   # ChildIssuesController (creation).

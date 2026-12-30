@@ -61,7 +61,7 @@
              style="height:32px;width:220px;border-radius:6px;border:1px solid #ddd;
                     background:linear-gradient(135deg,<%= hdr_color1 %>,<%= hdr_color2 %>);
                     display:flex;align-items:center;padding:0 12px;font-size:13px;
-                    font-weight:700;color:#1e3a8a;">
+                    font-weight:700;color:#1d4ed8;">
           Create Child Tracker
         </div>
         <button type="button" onclick="pcuResetHeaderColor()"
@@ -132,6 +132,66 @@
       <p class="pcu-hint">Choose the gradient colors for the popup footer (button bar).</p>
     </div>
 
+    <div class="pcu-setting">
+      <label>Parent issue name in the Create Child popup</label>
+      <%
+        pn_color  = @settings['popup_parent_name_color'].to_s
+        pn_color  = RedmineParentToChildUpdate::PARENT_NAME_DEFAULT_COLOR unless pn_color.match?(/\A#[0-9a-fA-F]{6}\z/)
+        pn_pop_fs = (@settings['popup_font_size'] || '12.5').to_f
+        pn_pop_fs = 12.5 unless pn_pop_fs.between?(10, 24)
+      %>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <label class="inline" for="pcu-pn-color" style="font-weight:normal;font-size:12px;">Color</label>
+          <input type="color" id="pcu-pn-color" name="settings[popup_parent_name_color]" value="<%= pn_color %>"
+                 oninput="pcuUpdateParentNamePreview()"
+                 style="width:38px;height:28px;padding:1px;border:1px solid #ccc;border-radius:4px;cursor:pointer;">
+        </div>
+        <label class="inline" style="font-weight:normal;font-size:12px;">
+          <%= hidden_field_tag 'settings[popup_parent_name_bold]', '0', id: nil %>
+          <%= check_box_tag 'settings[popup_parent_name_bold]', '1', @settings['popup_parent_name_bold'].to_s == '1',
+                id: 'pcu-pn-bold', onchange: 'pcuUpdateParentNamePreview()' %>
+          <b>Bold</b>
+        </label>
+        <label class="inline" style="font-weight:normal;font-size:12px;">
+          <%= hidden_field_tag 'settings[popup_parent_name_italic]', '0', id: nil %>
+          <%= check_box_tag 'settings[popup_parent_name_italic]', '1', @settings['popup_parent_name_italic'].to_s == '1',
+                id: 'pcu-pn-italic', onchange: 'pcuUpdateParentNamePreview()' %>
+          <i>Italic</i>
+        </label>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <label class="inline" for="pcu-pn-size" style="font-weight:normal;font-size:12px;">Size</label>
+          <%= select_tag 'settings[popup_parent_name_size]',
+                options_for_select([['Same as popup text', '']] +
+                                   RedmineParentToChildUpdate::PARENT_NAME_SIZES.map { |s| ["#{s} px", s.to_s] },
+                                   @settings['popup_parent_name_size'].to_s),
+                id: 'pcu-pn-size', onchange: 'pcuUpdateParentNamePreview()', style: 'font-size:12px;' %>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <label class="inline" for="pcu-pn-font" style="font-weight:normal;font-size:12px;">Font</label>
+          <%= select_tag 'settings[popup_parent_name_font]',
+                options_for_select([['Same as popup text', '']] +
+                                   RedmineParentToChildUpdate::PARENT_NAME_FONTS.keys.map { |f| [f, f] },
+                                   @settings['popup_parent_name_font'].to_s),
+                id: 'pcu-pn-font', onchange: 'pcuUpdateParentNamePreview()', style: 'font-size:12px;' %>
+        </div>
+        <button type="button" onclick="pcuResetParentName()"
+                style="padding:4px 10px;font-size:12px;background:#9e9e9e;color:#fff;
+                       border:none;border-radius:3px;cursor:pointer;">Reset to default</button>
+      </div>
+      <div id="pcu-pn-preview"
+           style="margin-top:8px;max-width:640px;padding:10px 14px;background:#f8fafc;border-left:3px solid #3b82f6;
+                  border-radius:0 6px 6px 0;font-family:'Inter',system-ui,-apple-system,sans-serif;
+                  font-size:<%= pn_pop_fs %>px;color:#475569;line-height:1.5;">
+        Create a child tracker under
+        <strong id="pcu-pn-sample" style="<%= RedmineParentToChildUpdate.parent_name_css(@settings) %>">Bug #123 &ndash; Example issue subject</strong>.
+      </div>
+      <p class="pcu-hint">
+        Styles the parent issue name after &ldquo;Create a child tracker under&rdquo; at the top of the
+        Create Child Tracker popup. &ldquo;Same as popup text&rdquo; follows the popup font size above.
+      </p>
+    </div>
+
   </div>
 </div>
 
@@ -152,6 +212,8 @@ function pcuUpdateFontSize() {
   var v = document.getElementById('pcu-fs-range').value;
   document.getElementById('pcu-fs-display').textContent = v + 'px';
   document.getElementById('pcu-fs-value').value = v;
+  var pv = document.getElementById('pcu-pn-preview');
+  if (pv) pv.style.fontSize = v + 'px';
 }
 function pcuResetFontSize() {
   document.getElementById('pcu-fs-range').value = 12.5;
@@ -168,6 +230,26 @@ function pcuResetFooterColor() {
   document.getElementById('pcu-ftr-c1').value = '#f8fafc';
   document.getElementById('pcu-ftr-c2').value = '#eff6ff';
   pcuUpdateFooterPreview();
+}
+// Parent issue name in the Create Child popup: font list name => CSS font-family
+var PCU_PN_FONTS = <%= raw RedmineParentToChildUpdate::PARENT_NAME_FONTS.to_json %>;
+function pcuUpdateParentNamePreview() {
+  var s = document.getElementById('pcu-pn-sample');
+  if (!s) return;
+  var size = document.getElementById('pcu-pn-size').value;
+  s.style.color = document.getElementById('pcu-pn-color').value;
+  s.style.fontWeight = document.getElementById('pcu-pn-bold').checked ? '700' : '400';
+  s.style.fontStyle = document.getElementById('pcu-pn-italic').checked ? 'italic' : 'normal';
+  s.style.fontSize = size ? size + 'px' : '';
+  s.style.fontFamily = PCU_PN_FONTS[document.getElementById('pcu-pn-font').value] || '';
+}
+function pcuResetParentName() {
+  document.getElementById('pcu-pn-color').value = '<%= RedmineParentToChildUpdate::PARENT_NAME_DEFAULT_COLOR %>';
+  document.getElementById('pcu-pn-bold').checked = false;
+  document.getElementById('pcu-pn-italic').checked = false;
+  document.getElementById('pcu-pn-size').value = '';
+  document.getElementById('pcu-pn-font').value = '';
+  pcuUpdateParentNamePreview();
 }
 </script>
 

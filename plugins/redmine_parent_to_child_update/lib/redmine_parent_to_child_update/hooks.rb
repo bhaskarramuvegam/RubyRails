@@ -81,6 +81,7 @@ module RedmineParentToChildUpdate
     def view_issues_show_details_bottom(context = {})
       issue      = context[:issue]
       controller = context[:controller]
+      hook_view  = context[:hook_caller]   # the issue page; builds the popup logo URLs
 
       return unless issue.parent_child_update_enabled?
       return unless controller && controller.session
@@ -155,12 +156,16 @@ module RedmineParentToChildUpdate
       output << "  padding:14px 24px;border-bottom:2px solid #e2e8f0;"
       output << "  background:linear-gradient(135deg,#{hdr_color1} 0%,#{hdr_color2} 100%);"
       output << "  border-radius:12px 12px 0 0;}"
-      output << ".pcu-modal-header h3{margin:0;color:#1e3a8a;font-size:var(--pcu-fs-h3);font-weight:700;"
-      output << "  letter-spacing:0.01em;}"
+      # Title in royal blue; the ID and !important keep theme heading styles from overriding it
+      output << "#pcu-child-modal .pcu-modal-header h3{margin:0;color:#1d4ed8 !important;font-size:var(--pcu-fs-h3);"
+      output << "  font-weight:700;letter-spacing:0.01em;}"
       output << ".pcu-modal-close-x{background:rgba(30,58,138,0.08);border:1px solid #bfdbfe;"
       output << "  font-size:15px;cursor:pointer;color:#1e40af;line-height:1;padding:4px 9px;"
       output << "  border-radius:6px;font-weight:700;transition:all 0.15s;}"
       output << ".pcu-modal-close-x:hover{background:#dbeafe;color:#1e3a8a;border-color:#93c5fd;}"
+      # Header with the clipboard logo, a thin divider and the title (the X stays on the right)
+      output << ".pcu-modal-header.pcu-head-logo{padding:8px 24px;}"
+      output << ".pcu-modal-title{display:flex;align-items:center;gap:12px;min-width:0;}"
       # Body
       output << ".pcu-modal-body{padding:20px 24px 12px;}"
       # Description banner
@@ -168,7 +173,8 @@ module RedmineParentToChildUpdate
       output << "  color:#475569;font-size:var(--pcu-fs);margin-bottom:14px;padding:10px 14px;"
       output << "  background:#f8fafc;border-left:3px solid #3b82f6;border-radius:0 6px 6px 0;"
       output << "  line-height:1.5;}"
-      output << "#pcu-child-modal .pcu-desc strong{color:#1e40af;}"
+      # Parent issue name in that line: color / bold / italic / size / font from Settings → General
+      output << "#pcu-child-modal .pcu-desc strong{#{RedmineParentToChildUpdate.parent_name_css(_pcu_cfg)}}"
       # Top row: tracker + subject
       output << ".pcu-top-row{display:grid;grid-template-columns:1fr 2fr;gap:14px;margin-bottom:14px;"
       output << "  padding-bottom:14px;border-bottom:1px solid #f1f5f9;}"
@@ -305,10 +311,12 @@ module RedmineParentToChildUpdate
       # Header with the robot logo, a thin divider and the title ("Auto Create Tasks" popup)
       output << "#pcu-confirm .pcu-confirm-head.pcu-head-logo{display:flex;align-items:center;gap:12px;"
       output << "  padding:8px 20px;font-size:16px;}"
-      output << "#pcu-confirm .pcu-head-logo-img{display:block;flex:none;width:46px;height:46px;max-width:none;"
-      output << "  margin:0;padding:0;border:0;background:none;box-shadow:none;object-fit:contain;}"
-      output << "#pcu-confirm .pcu-head-sep{display:block;flex:none;width:2px;height:28px;border-radius:1px;"
-      output << "  background:#94a3b8;}"
+      # Logo and divider in the popup headers (robot: Auto Create Tasks, clipboard: Create Child)
+      output << "#pcu-confirm .pcu-head-logo-img,#pcu-child-modal .pcu-head-logo-img{display:block;flex:none;"
+      output << "  width:46px;height:46px;max-width:none;margin:0;padding:0;border:0;background:none;"
+      output << "  box-shadow:none;object-fit:contain;}"
+      output << "#pcu-confirm .pcu-head-sep,#pcu-child-modal .pcu-head-sep{display:block;flex:none;width:2px;"
+      output << "  height:28px;border-radius:1px;background:#94a3b8;}"
       output << "#pcu-confirm .pcu-confirm-msg{padding:18px 20px;font-size:14px;line-height:1.55;color:#334155;}"
       output << "#pcu-confirm .pcu-confirm-foot{padding:12px 20px;display:flex;justify-content:flex-end;gap:8px;"
       output << "  border-top:2px solid #e2e8f0;background:linear-gradient(135deg,#{_fc1} 0%,#{_fc2} 100%);}"
@@ -346,9 +354,20 @@ module RedmineParentToChildUpdate
       output << "<div id='pcu-child-modal'>"
       output << "  <div class='pcu-modal-box'>"
 
-      # Header with X close button
-      output << "  <div class='pcu-modal-header'>"
-      output << "    <h3>Create Child Tracker</h3>"
+      # Header: clipboard logo, a thin divider and the title on the left, X close button on the right.
+      # The logo loads only when the popup opens; if it can't load, it and the divider are removed and
+      # the header is the plain title, as it is without the logo.
+      create_child_logo = pcu_plugin_image(hook_view, 'create_child_logo.webp',
+        class: 'pcu-head-logo-img', loading: 'lazy',
+        onerror: "var h=this.closest('.pcu-modal-header');if(h)h.classList.remove('pcu-head-logo');" \
+                 "if(this.nextElementSibling)this.nextElementSibling.remove();this.remove();")
+      if create_child_logo.present?
+        output << "  <div class='pcu-modal-header pcu-head-logo'>"
+        output << "    <div class='pcu-modal-title'>#{create_child_logo}<span class='pcu-head-sep'></span><h3>Create Child Tracker</h3></div>"
+      else
+        output << "  <div class='pcu-modal-header'>"
+        output << "    <h3>Create Child Tracker</h3>"
+      end
       output << "    <button type='button' class='pcu-modal-close-x' onclick='pcuCloseModal()' title='Close'>&#10005;</button>"
       output << "  </div>"
 
@@ -426,20 +445,9 @@ module RedmineParentToChildUpdate
           Rails.logger.error("[PCU] Dev & Test lookup failed for ##{issue.id}: #{e.class}: #{e.message}")
         end
       end
-      # Robot logo in that popup's header (assets/images/auto_create_tasks_logo.webp). The page's own
-      # image_tag builds the URL, so it is right on any Redmine version; if that fails the popup
-      # just shows the title without the logo.
+      # Robot logo in that popup's header (assets/images); without it the popup shows just the title.
       auto_logo_html = ''
-      hook_view = context[:hook_caller]
-      if dev_test_popup && hook_view.respond_to?(:image_tag)
-        begin
-          auto_logo_html = hook_view.image_tag('auto_create_tasks_logo.webp',
-                                               plugin: 'redmine_parent_to_child_update',
-                                               alt: '', class: 'pcu-head-logo-img').to_str
-        rescue => e
-          Rails.logger.error("[PCU] Auto create tasks logo failed: #{e.class}: #{e.message}")
-        end
-      end
+      auto_logo_html = pcu_plugin_image(hook_view, 'auto_create_tasks_logo.webp', class: 'pcu-head-logo-img') if dev_test_popup
       dev_test_parent = "#{issue.tracker.name} ##{issue.id}"
       output << "var pcuDevTestTasks=#{dev_test_state[:tasks].to_json};"
       output << "var pcuDevTestExisting=#{dev_test_state[:existing].to_json};"
@@ -1306,6 +1314,18 @@ module RedmineParentToChildUpdate
 
       output << "</script>"
       output.html_safe
+    end
+
+    private
+
+    # <img> tag for an image in this plugin's assets/images, built by the page's own image_tag so the
+    # URL is right on any Redmine version. '' (no image) if that isn't possible.
+    def pcu_plugin_image(view, file, options = {})
+      return '' unless view.respond_to?(:image_tag)
+      view.image_tag(file, { plugin: 'redmine_parent_to_child_update', alt: '' }.merge(options)).to_str
+    rescue => e
+      Rails.logger.error("[PCU] Plugin image #{file} failed: #{e.class}: #{e.message}")
+      ''
     end
 
   end
