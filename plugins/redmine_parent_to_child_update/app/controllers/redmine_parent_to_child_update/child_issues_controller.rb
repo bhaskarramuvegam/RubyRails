@@ -758,8 +758,8 @@ module RedmineParentToChildUpdate
                    "#{selected.size > 1 ? 'exist' : 'exists'} under #{@issue.tracker.name} ##{@issue.id}."
           status = :conflict
         else
-          children = missing.map do |category, label|
-            [label, build_child_from_popup_defaults(task_tracker, "#{label} - #{@issue.subject}"[0, 255], fields,
+          children = missing.map do |category, label, _names, prefix|
+            [label, build_child_from_popup_defaults(task_tracker, "#{prefix} - #{@issue.subject}"[0, 255], fields,
                                                     category_cf.id => category_values[category])]
           end
           error = dev_test_problems(children.map(&:last), task_tracker)

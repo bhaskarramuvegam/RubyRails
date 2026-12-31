@@ -63,11 +63,12 @@ module RedmineParentToChildUpdate
   module DevTest
     TRACKER_NAME   = 'Task'
     CATEGORY_FIELD = 'Task Category'
-    # [Task Category, subject prefix, Task Category option names that count as it]
+    # [Task Category, name in the popup and messages, Task Category option names that count as it,
+    #  subject prefix of the created Task: "Dev - <parent subject>"]
     TASKS = [
-      ['A&D',         'A&D Task',         ['A&D', 'Analysis & Design', 'Analysis and Design']],
-      ['Development', 'Development Task', ['Development']],
-      ['Testing',     'Testing Task',     ['Testing']]
+      ['A&D',         'A&D Task',         ['A&D', 'Analysis & Design', 'Analysis and Design'], 'A&D'],
+      ['Development', 'Development Task', ['Development'],                                     'Dev'],
+      ['Testing',     'Testing Task',     ['Testing'],                                         'Testing']
     ].freeze
 
     def self.categories
